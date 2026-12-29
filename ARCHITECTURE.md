@@ -38,7 +38,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 | `src/service.rs` | 与 Python `AppService` 对齐的门面：设置、列表、`scan_worlds`、`migrate_fingerprints`、`auto_backup_candidates_from_scans`、`repo_size`、`prune_history`、云端列表、备份/历史/恢复/删除/连接测试 |
 | `src/ui.rs` | Slint 绑定、Runtime、单 worker 串行队列、日志、对话框状态、后台扫描任务合并、自动备份定时器（UI 线程轻量检查 + worker 扫描/迁移/备份）、游戏状态定时器、托盘与关闭到托盘 |
 | `ui/app.slint` | 0.5.1 中性暗色主题（近黑表面 + 发丝描边 + 单一青绿强调、近白主按钮）、左侧边栏导航（品牌、5 个页面、仓库盒、隐藏到托盘）、存档库/本地存档/云端存档/历史快照/设置五页、两栏设置、模态对话框、`SystemTrayIcon`、加载提示与仓库大小/保留数量/清理旧历史维护区 |
-| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.5.1 版本信息 |
+| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.5.2 版本信息；声明 `cargo:rerun-if-changed` 监听 `ui/app.slint`、`assets/app.ico`、`assets/app.png` |
 
 ## 3. 数据与状态
 
@@ -103,6 +103,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 5. UI 设计与性能
 
 - 0.5.1 视觉语言参考当前口碑较好的产品级暗色界面（Linear / Vercel / Raycast 一类）：近黑但非纯黑的中性色表面靠明度差分层、优先去边框而用发丝描边（白色约 5–8%）、排版层级（字号/字重/留白）多于盒子与线条、单一青绿强调色只作点睛、主按钮用近白；设置页拆为「GitHub 仓库与凭据」和「游戏根目录 / 自动备份 / 维护」两栏。
+- 0.5.2：`InputBox` 的文本输入区按高度自适应居中（`y: max(4px, (parent.height - 20px) / 2)`），28px 小框中的「120」等值不再被裁切；侧栏底部改为固定尺寸块（标签、仓库盒、隐藏按钮绝对定位并贴底）；补齐图标变更监听，修掉只换图标时 exe 资源不重建的问题；系统任务栏旧图标来自 `%LOCALAPPDATA%\Microsoft\Windows\Explorer\iconcache_*.db` 缓存，删除并重启资源管理器即可刷新。
 - 应用图标在 `make_icon.py` 中用 Pillow 生成（近黑圆角底 + 三层渐亮青绿快照条 + 柔光与发丝边），输出 `assets/app.ico`（16–256 多尺寸）与 `assets/app.png`，`build.rs` 在构建时嵌入 exe 资源，托盘与窗口图标共用。
 
 ## 6. UI 性能与资源
@@ -126,5 +127,5 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.5.1。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.5.2。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。

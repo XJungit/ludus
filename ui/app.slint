@@ -136,9 +136,9 @@ component InputBox inherits Rectangle {
     clip: true;
     input := TextInput {
         x: 12px;
-        y: 9px;
+        y: max(4px, (parent.height - 20px) / 2);
         width: parent.width - 24px;
-        height: parent.height - 18px;
+        height: min(20px, parent.height - 8px);
         text <=> root.text;
         color: Theme.text;
         font-size: 13px;
@@ -400,19 +400,25 @@ export component AppWindow inherits Window {
                     NavButton { text: "设置"; active: root.view == 4; clicked => { root.nav(4); } }
                 }
                 Rectangle { vertical-stretch: 1; background: transparent; }
-                // repo box + tray button
-                VerticalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    padding-bottom: 14px;
-                    spacing: 8px;
+                // repo box + tray button (fixed block, bottom-anchored by the flexible spacer above)
+                Rectangle {
+                    height: 112px;
+                    background: transparent;
                     Text {
+                        x: 14px;
+                        y: 0px;
+                        width: 196px;
+                        height: 16px;
                         text: "GITHUB 仓库";
                         color: Theme.sublte;
                         font-size: 10px;
                         font-weight: 600;
+                        vertical-alignment: center;
                     }
                     Rectangle {
+                        x: 14px;
+                        y: 22px;
+                        width: 196px;
                         height: 34px;
                         border-radius: 8px;
                         background: #FFFFFF08;
@@ -429,7 +435,14 @@ export component AppWindow inherits Window {
                             overflow: elide;
                         }
                     }
-                    ActionButton { height: 34px; text: "隐藏到托盘"; clicked => { root.hide-to-tray(); } }
+                    ActionButton {
+                        x: 14px;
+                        y: 64px;
+                        width: 196px;
+                        height: 34px;
+                        text: "隐藏到托盘";
+                        clicked => { root.hide-to-tray(); }
+                    }
                 }
             }
             Rectangle {
