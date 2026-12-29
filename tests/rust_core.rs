@@ -52,6 +52,14 @@ fn remove_tree(path: &Path) {
     };
 }
 
+/// Compare two existing paths after resolving Windows 8.3 short names and case.
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 fn git(args: &[&str], cwd: &Path) -> String {
     let out = Command::new("git")
         .args(args)
@@ -253,7 +261,7 @@ fn compatibility_and_core_flow() {
         .unwrap();
     assert_eq!(restore_copy.action, "copy");
     let restored_path = PathBuf::from(&restore_copy.path);
-    assert!(restored_path.exists() && restored_path != alpha.source);
+    assert!(restored_path.exists() && !same_path(&restored_path, &alpha.source));
     assert_eq!(
         fs::read(restored_path.join("region").join("r.0.0.mca")).unwrap(),
         b"alpha-changed"
@@ -292,7 +300,12 @@ fn compatibility_and_core_flow() {
     assert_eq!(cloud.len(), 3, "{cloud:?}");
     let cloud_beta = cloud.iter().find(|c| c.name == "Beta").unwrap();
     assert!(!cloud_beta.local_exists);
-    assert_eq!(PathBuf::from(&cloud_beta.target_parent), game.join("saves"));
+    assert!(
+        same_path(Path::new(&cloud_beta.target_parent), &game.join("saves")),
+        "target_parent={} expected={}",
+        cloud_beta.target_parent,
+        game.join("saves").display()
+    );
     assert!(!cloud_beta.last_backup_at.is_empty());
     assert!(!cloud_beta.last_commit.is_empty());
     let cloud_alpha = cloud.iter().find(|c| c.name == "Alpha").unwrap();
@@ -300,7 +313,12 @@ fn compatibility_and_core_flow() {
 
     // Restore cloud-only Beta in place.
     let restored_cloud = svc.restore_cloud_world(&cfg, cloud_beta, None).unwrap();
-    assert_eq!(PathBuf::from(&restored_cloud.path), beta.source);
+    assert!(
+        same_path(Path::new(&restored_cloud.path), &beta.source),
+        "restored={} expected={}",
+        restored_cloud.path,
+        beta.source.display()
+    );
     assert_eq!(
         fs::read(beta.source.join("level.dat")).unwrap(),
         b"beta-level"
@@ -316,7 +334,12 @@ fn compatibility_and_core_flow() {
         .find(|c| c.name == "Beta")
         .unwrap();
     let restored_second = svc.restore_cloud_world(&cfg, &cloud_beta2, None).unwrap();
-    assert_ne!(PathBuf::from(&restored_second.path), beta.source);
+    assert!(
+        !same_path(Path::new(&restored_second.path), &beta.source),
+        "restored_second unexpectedly equals original: {} -> {}",
+        restored_second.path,
+        beta.source.display()
+    );
     assert_eq!(
         fs::read(beta.source.join("marker.txt")).unwrap(),
         b"keep-me"
