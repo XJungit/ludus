@@ -225,6 +225,7 @@ export component AppWindow inherits Window {
     in-out property <bool> cloud-restore-enabled: false;
     in-out property <bool> history-restore-enabled: false;
     in-out property <bool> busy: false;
+    in-out property <bool> worlds-loading: false;
     in-out property <string> running-label: "";
     in-out property <int> pending-count: 0;
     in-out property <string> repo-chip: "未配置仓库";
@@ -264,6 +265,8 @@ export component AppWindow inherits Window {
     in-out property <string> set-auto-interval: "15";
     in-out property <bool> set-close-to-tray: true;
     in-out property <string> set-token-status: "Token 状态：<none>";
+    in-out property <string> repo-size-text: "仓库大小：—";
+    in-out property <string> set-history-keep: "20";
 
     // dialog overlay
     in-out property <bool> dialog-visible: false;
@@ -301,6 +304,7 @@ export component AppWindow inherits Window {
     callback remove-root(int);
     callback save-settings();
     callback test-connection();
+    callback prune-history();
     callback dialog-confirm();
     callback dialog-cancel();
 
@@ -411,7 +415,7 @@ export component AppWindow inherits Window {
                                     background: transparent;
                                     Text {
                                         x: 0px; y: 40px; width: parent.width;
-                                        text: "未发现存档，请到「设置」添加游戏根目录；本地存档消失时可到「云端存档」恢复。";
+                                        text: root.worlds-loading ? "正在扫描存档..." : "未发现存档，请到「设置」添加游戏根目录；本地存档消失时可到「云端存档」恢复。";
                                         color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap;
                                     }
                                 }
@@ -532,7 +536,7 @@ export component AppWindow inherits Window {
                         }
                         if root.worlds.length == 0 : Rectangle {
                             y: 38px; width: parent.width; height: parent.height - 38px; background: transparent;
-                            Text { x: 0px; y: 80px; width: parent.width; text: "未发现本地存档，可到「云端存档」从云端恢复。"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+                            Text { x: 0px; y: 80px; width: parent.width; text: root.worlds-loading ? "正在扫描存档..." : "未发现本地存档，可到「云端存档」从云端恢复。"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
                         }
                         if root.worlds.length > 0 : ListView {
                             y: 38px; width: parent.width; height: parent.height - 38px;
@@ -781,6 +785,16 @@ export component AppWindow inherits Window {
                                 Text { text: "分钟检查一次（1–1440）；仅更新已备份过的存档，游戏运行或无变化时跳过"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                             }
                             CheckRow { checked <=> root.set-close-to-tray; text: "关闭窗口时隐藏到托盘（后台继续自动备份；右键托盘图标可退出）"; toggled => { root.set-close-to-tray = !root.set-close-to-tray; } }
+                            HorizontalLayout {
+                                height: 30px; spacing: 8px; alignment: start;
+                                Text { text: root.repo-size-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                Rectangle { width: 8px; background: transparent; }
+                                Text { text: "保留最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                InputBox { width: 70px; box-height: 28px; text <=> root.set-history-keep; }
+                                Text { text: "个快照"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                ActionButton { width: 112px; height: 28px; text: "清理旧历史"; clicked => { root.prune-history(); } }
+                            }
+                            Text { text: "清理旧历史会重写 Git 历史并强制推送，仅保留最新快照内容；其他设备下次同步可能提示冲突。"; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
                             Text { text: root.set-token-status; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
                             Rectangle { height: 4px; background: transparent; }
                             HorizontalLayout {

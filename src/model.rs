@@ -40,9 +40,15 @@ pub struct Snapshot {
     pub message: String,
 }
 
-fn default_interval() -> i64 { 15 }
-fn default_branch() -> String { "main".to_string() }
-fn default_true() -> bool { true }
+fn default_interval() -> i64 {
+    15
+}
+fn default_branch() -> String {
+    "main".to_string()
+}
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AutoBackup {
@@ -53,7 +59,12 @@ pub struct AutoBackup {
 }
 
 impl Default for AutoBackup {
-    fn default() -> Self { Self { enabled: false, interval_minutes: 15 } }
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_minutes: 15,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

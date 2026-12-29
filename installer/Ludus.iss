@@ -1,6 +1,6 @@
 ; Inno Setup installer for Ludus (Rust + Slint native build)
 #define MyAppName "Ludus"
-#define MyAppVersion "0.4.2"
+#define MyAppVersion "0.5.0"
 #define MyAppPublisher "Ludus"
 #define MyAppExeName "Ludus.exe"
 #define MyAppDir "..\target\release"

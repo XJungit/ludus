@@ -1,27 +1,27 @@
-# Ludus 架构说明（v0.4.x，Rust + Slint）
+# Ludus 架构说明（v0.5.x，Rust + Slint）
 
-> 0.4.x 为 Rust + Slint 原生实现；0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
+> 0.5.x 在 0.4.x Rust + Slint 原生实现基础上完成七项优化；0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
 
 ## 1. 分层
 
 ```text
-ui/app.slint    声明式深色界面：5 个页面、对话框、表格/列表、托盘组件
+ui/app.slint    声明式深色界面：5 个页面、对话框、表格/列表、托盘组件、加载提示与维护区域
       │ 回调 / 属性绑定
       ▼
-src/ui.rs       Slint 绑定、Runtime 状态、单 worker 串行任务队列、自动备份/托盘/关闭逻辑
+src/ui.rs       Slint 绑定、Runtime 状态、单 worker 串行任务队列、后台扫描任务、自动备份/托盘/关闭逻辑
       │ 只调用 AppService
       ▼
-src/service.rs  AppService：设置、存档列表、自动备份候选、备份/历史/恢复/删除/测试连接
+src/service.rs  AppService：设置、存档扫描/指纹迁移、备份、历史、恢复、删除、历史清理、仓库大小、测试连接
       │
       ▼
-src/sync.rs     同步用例：备份（冲突保护/冲突副本）、历史、云端列表、恢复、删除云端副本
-src/git.rs      系统 git.exe：init/fetch/add/commit/push/export_tree/log 等（隐藏控制台）
-src/scanner.rs  存档发现、统计、指纹、复制/移动、root_slug
+src/sync.rs     同步用例：备份（跳过未变化/冲突保护/冲突副本）、历史、云端列表、恢复、删除云端副本、历史重写
+src/git.rs      系统 git.exe：init/fetch/add/commit/push/commit-tree/log/rev-list/force-with-lease/gc 等（隐藏控制台）
+src/scanner.rs  存档发现、统计、v2 内容指纹、增量复制/移动、旧指纹兼容计算、root_slug
 src/config.rs   %LOCALAPPDATA%\Ludus 配置/状态、原子写入、旧目录迁移、Token 读取
 src/dpapi.rs    Windows DPAPI CryptProtectData / CryptUnprotectData
-src/process.rs  Win32 Toolhelp32 检测 javaw.exe
+src/process.rs  Win32 Toolhelp32 枚举 javaw.exe，并检查已加载模块中的 LWJGL 以识别真实 Minecraft 进程
 src/model.rs    Config / AppState / WorldInfo / CloudWorldInfo / Snapshot 等数据模型
-src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、启动 UI
+src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单实例检查与已有窗口唤醒
 ```
 
 ## 2. 模块职责
@@ -31,14 +31,14 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 | `src/model.rs` | `WorldInfo`（key/name/instance/source/root）、`CloudWorldInfo`、`Snapshot`、`Config`（保留未知字段）、`AppState`、`RestoreResult`/`BackupResult` |
 | `src/config.rs` | `%LOCALAPPDATA%\Ludus`（`LUDUS_HOME` / 旧 `MC_CLOUD_SAVE_HOME` 可覆盖）下的 JSON 读写、自动备份配置规范化、旧 `MCCloudSave` 迁移、DPAPI Token 存取 |
 | `src/dpapi.rs` | 原生 DPAPI，Base64 存 `token_enc`，与 Python 0.3.1 完全兼容 |
-| `src/git.rs` | 调用系统 git；认证头通过 `GIT_CONFIG_COUNT/GIT_CONFIG_KEY_0/GIT_CONFIG_VALUE_0` 注入，不出现在命令行；`GIT_TERMINAL_PROMPT=0`、`GIT_CONFIG_NOSYSTEM=1`；tar 导出带路径安全校验 |
-| `src/scanner.rs` | 发现各启动器布局存档；统计文件数/大小；`world_fingerprint`（文件数、总字节、最新 mtime、mtime 之和）；`root_slug` 与 Python 兼容；复制时排除 `session.lock` 等 |
-| `src/process.rs` | Toolhelp32 快照检测 `javaw.exe` |
-| `src/sync.rs` | 备份、历史、云端存档枚举、恢复（新目录/替换前备份）、删除云端副本；冲突检测与冲突副本 |
-| `src/service.rs` | 与 Python `AppService` 对齐的门面：设置、列表、云端列表（本地存在/恢复目标）、自动备份候选、备份/历史/恢复/删除/连接测试 |
-| `src/ui.rs` | Slint 绑定、Runtime、单 worker 串行队列、日志、对话框状态、自动备份定时器、游戏状态定时器、托盘与关闭到托盘 |
-| `ui/app.slint` | 深色主题（与 Python 调色板一致）、存档库/本地存档/云端存档/历史快照/设置五页、模态对话框、`SystemTrayIcon` |
-| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.4.x 版本信息 |
+| `src/git.rs` | 调用系统 git；认证头通过 `GIT_CONFIG_COUNT/GIT_CONFIG_KEY_0/GIT_CONFIG_VALUE_0` 注入，不出现在命令行；`GIT_TERMINAL_PROMPT=0`、`GIT_CONFIG_NOSYSTEM=1`；支持 `rev_list`、`commit_info`、`commit_tree`、`tree_of`、`push_commit_with_lease`、`reset_soft`、`update_remote_tracking`、`gc_now`；tar 导出带路径安全校验 |
+| `src/scanner.rs` | 发现各启动器布局存档；`world_scan` 一趟扫描统计文件数/大小/最新修改时间/指纹；`world_fingerprint` 为 v2 内容哈希（排序相对路径 + 长度 + 文件内容 SHA-1）；`legacy_metadata_fingerprint` 供旧状态迁移；`copy_world` 增量复制并清理多余文件；`root_slug` 与 Python 兼容；复制时排除 `session.lock` 等 |
+| `src/process.rs` | Toolhelp32 进程快照检测 `javaw.exe`；对每个候选进程枚举模块，仅当加载包含 `lwjgl` 的模块时才视为 Minecraft 运行，避免 HMCL 等启动器误报；模块无法枚举时保守视为运行中 |
+| `src/sync.rs` | 备份（跳过未变化存档、增量复制、manifest 合并、冲突保护）、历史、云端存档枚举、恢复（新目录/替换前备份）、删除云端副本、`prune_history` 历史重写 |
+| `src/service.rs` | 与 Python `AppService` 对齐的门面：设置、列表、`scan_worlds`、`migrate_fingerprints`、`auto_backup_candidates_from_scans`、`repo_size`、`prune_history`、云端列表、备份/历史/恢复/删除/连接测试 |
+| `src/ui.rs` | Slint 绑定、Runtime、单 worker 串行队列、日志、对话框状态、后台扫描任务合并、自动备份定时器（UI 线程轻量检查 + worker 扫描/迁移/备份）、游戏状态定时器、托盘与关闭到托盘 |
+| `ui/app.slint` | 深色主题（与 Python 调色板一致）、存档库/本地存档/云端存档/历史快照/设置五页、模态对话框、`SystemTrayIcon`、加载提示与仓库大小/保留数量/清理旧历史维护区 |
+| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.5.0 版本信息 |
 
 ## 3. 数据与状态
 
@@ -47,14 +47,28 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 - `state.json`：`last_remote_commit`、`last_backup_at`、`worlds{key: {last_commit, last_backup_at, file_count, total_bytes, fingerprint}}`。
 - `repo/`：本地 Git 工作库，对应远端 `worlds/<key>/...` 与 `manifest.json`。
 - 旧目录 `%LOCALAPPDATA%\MCCloudSave` 首次运行时自动迁移为 `Ludus`；失败则回退使用旧目录，不丢配置。
+- 0.5.0 的指纹以 `v2:` 开头；旧版元数据指纹在后台扫描后自动迁移，不产生备份候选或多余提交。
 
 ## 4. 关键流程
 
+### 内容指纹与增量复制
+1. `scanner::world_fingerprint` 遍历非排除文件，按相对路径排序，对「路径 + 文件长度 + 文件内容」计算 SHA-1 并加 `v2:` 前缀；仅改 mtime 或 touch 不会改变指纹，同大小同 mtime 但内容改变仍能检测。
+2. `scanner::copy_world` 不删除整个目标目录：先按大小与 mtime 判断，一致时再逐字节比较确认；仅复制变化的文件，复制时通过临时文件 + rename 保留源 mtime；最后清理目标中已不存在的文件。
+3. `scanner::legacy_metadata_fingerprint` 保留旧算法，仅用于把旧 state 指纹迁移为 v2；迁移不作为备份候选。
+
 ### 备份
-1. UI 先检测 Minecraft 进程；手动备份询问是否强制，自动备份直接跳过。
+1. UI 先检测 Minecraft 进程（真实加载 LWJGL 的 `javaw.exe`）；手动备份询问是否强制，自动备份直接跳过。
 2. `git fetch`；检测远端是否被其他设备推进（基于 state 的 `last_remote_commit` 与本地 HEAD 的祖先关系）。
-3. 复制存档文件到本地工作库对应目录；若目标路径无实际变化（`git diff --cached --quiet`），直接返回未变化，不重写 manifest、不产生空提交。
-4. 有变化时合并更新 manifest，提交 `[backup] ...` 并推送，更新 state（含本地文件指纹）。
+3. 对每个世界计算当前 v2 内容指纹；若仓库副本已存在且 state 中已是 `v2:` 指纹且与当前指纹相同，直接跳过复制；否则调用 `copy_world` 增量复制。
+4. 只对实际被复制/变化的路径执行 `git add`；若 `git diff --cached --quiet` 显示无变化，不重写 manifest、不产生空提交，并在需要时更新 state 指纹。
+5. 有变化时合并更新 manifest，提交 `[backup] ...` 并推送，更新 state（含 v2 指纹）。
+
+### 历史快照清理（仓库瘦身）
+1. 设置页调用 `repo_size` 显示本地仓库大小；用户输入保留最近 N 个快照（1–10000），经二次确认后执行。
+2. `prune_history` 先 `git fetch`，要求本地 HEAD 与远端 HEAD 一致且没有未推送提交；提交总数不超过 N 时直接返回无需清理。
+3. 取最新 N 个提交，用 `git commit-tree` 按原提交信息/作者/时间重建线性历史；校验新旧 HEAD 的 tree 完全一致，否则中止。
+4. 先用 `push --force-with-lease` 推送新 HEAD；推送成功后才 `reset --soft` 本地、更新 remote tracking、执行 `git gc --prune=now`（gc 失败只写日志），并更新 state 的 `last_remote_commit` 与各 world 的 `last_commit`。
+5. 该操作会重写远端历史，其他设备下次同步可能提示远端冲突，需要重新同步本地仓库；设置页有二次确认与提示。
 
 ### 云端存档独立列表与恢复
 - `sync::list_cloud_entries` 先 `git fetch`，再读取远端 HEAD 的树与 `manifest.json`，按 `worlds/<root>/<instance>/<name>` 枚举全部云端存档，不依赖本地 `saves`。
@@ -62,9 +76,11 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 - 恢复规则：本地原目录不存在时直接恢复到原路径；本地原目录存在且非替换模式时另存为 `<name>_restored_<时间>`，绝不覆盖现有存档；替换模式先把旧存档移动为 `<name>_backup_<时间>`，失败时尝试还原。
 - 恢复先导出到 `home/staging/restore_*`，校验 `level.dat` 后再移动；结束时清理暂存目录。
 
-### 自动备份
+### 自动备份与后台扫描
 - 设置页启用后使用 Slint `Timer` 按固定间隔触发；代次（generation）防止旧定时器回调生效。
-- 候选范围：**仅 state 中已同步的存档**；本地文件指纹与 state 不一致才加入备份队列。
+- `run_auto_tick` 的 UI 线程只做轻量检查（配置、队列忙、游戏是否运行）；实际候选扫描、指纹迁移由 worker 任务 `AutoCheck` 完成，结果回到 UI 线程后更新扫描缓存并按需入队备份。
+- 刷新本地列表（「刷新」、启动、备份/恢复完成）不再在 UI 线程扫描，而是将 `Scan` 任务加入单 worker 队列；已有扫描进行时新请求合并为一次 pending，旧列表保持显示；空列表首次加载显示「正在扫描存档...」。
+- 候选范围：**仅 state 中已同步的存档**；本地 v2 指纹与 state 不一致才加入备份队列。
 - 新存档不会自动上传，需先手动备份一次；删除云端存档后 state 移除该 key，自动备份不会重新上传，除非手动再次备份。
 - 游戏运行中、无变化、当前队列忙时自动跳过或延后 30 秒；自动任务错误只写日志不弹窗。
 - 一次自动备份完成后按间隔重新安排下一次定时器。
@@ -74,7 +90,11 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 
 ### 串行任务队列
 - UI 通过 `mpsc` 通道向单个 worker 线程提交任务；忙时任务留在队列中按顺序执行，不丢弃。
-- worker 只做 Git/网络/文件操作，进度与完成事件通过 `slint::invoke_from_event_loop` 回到 UI 线程；空闲时没有轮询定时器。
+- worker 只做 Git/网络/文件操作，进度与完成事件通过 `slint::invoke_from_event_loop` 回到 UI 线程；完成任务后仅在工作队列空闲且未 busy 时启动下一项，避免重复启动；空闲时没有轮询定时器。
+
+### 单实例保护
+- 启动时调用 `CreateMutexW` 创建 `Local\Ludus.App`，并检查 `GetLastError() == ERROR_ALREADY_EXISTS`；已有实例时查找标题为 `Ludus · 游戏存档库` 的窗口，`ShowWindow(SW_RESTORE)` + `SetForegroundWindow` 后退出新进程。
+- 互斥量句柄保持到进程结束；安装器同样使用该 AppMutex 以便升级时关闭旧实例。
 
 ### 托盘与关闭
 - `TrayIcon`（Slint `SystemTrayIcon`）菜单：打开 Ludus / 立即备份 / 退出；左键恢复窗口。
@@ -82,19 +102,24 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 
 ## 5. UI 性能与资源
 
-- 单 exe（约 11.8 MB），无 Python/Tcl 运行时；Slint 软件渲染 + winit，空闲时无忙轮询。
-- 后台线程执行所有 Git/网络/历史加载；UI 线程不做阻塞 IO。
+- 0.5.0 单 exe 约 8.49 MB（`opt-level="z"` + fat LTO + strip），无 Python/Tcl 运行时；Slint 软件渲染 + winit，空闲时无忙轮询。
+- 存档扫描与统计在后台 worker 线程执行，UI 线程不做阻塞 IO；自动备份的候选计算也移到 worker。
 - 列表使用 Slint `ListView`，存档行模型仅在数据变化时重建。
 - 托盘常驻由系统托盘消息驱动；自动备份与游戏状态检测使用定时器（8 秒游戏状态探测，隐藏到托盘时保留自动备份定时器）。
+- 本机同条件 4 次启动中位：0.4.2 为 109 ms / 34.22 MB 工作集，0.5.0 为 79 ms / 33.66 MB 工作集（私有约 14.15 MB）。
 
 ## 6. 测试与验证
 
-- `tests/rust_core.rs`：隔离 `LUDUS_HOME` + 临时游戏目录 + 本地 bare remote；覆盖 root_slug/DPAPI 兼容、备份、无变化不提交、指纹、manifest 合并、历史恢复、云端缺失恢复、冲突保护与冲突副本、删除云端不动本地、自动备份间隔校验、close_to_tray。
+- `tests/rust_core.rs`：隔离 `LUDUS_HOME` + 临时游戏目录 + 本地 bare remote；3 个测试串行运行，使用全局 `TEST_LOCK`。
+  - `compatibility_and_core_flow`：root_slug/DPAPI 兼容、备份、无变化备份不触碰仓库副本（mtime 不变）、指纹、manifest 合并、历史恢复、云端缺失恢复、恢复替换前备份、冲突保护与冲突副本、删除云端不动本地、自动备份间隔校验、`close_to_tray`。
+  - `content_fingerprint_and_incremental_copy`：v2 内容指纹、同大小同 mtime 内容变更检测、旧指纹不变、增量复制保留未变文件 mtime、删除文件清理、`session.lock` 排除。
+  - `legacy_migration_and_history_prune`：旧指纹迁移不触发候选、5 个提交清理到 2 个、新旧 tree 一致、`removed == 3`、state 更新、清理后继续备份可达 3 个提交。
 - Python 基线测试：`tests/e2e.py`、`tests/test_queue.py`、`tests/test_auto_backup.py`、`tests/test_cloud_restore.py`（0.3.1 回归）。
-- 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；隔离环境 UI 全流程（恢复、设置保存、1 分钟自动备份、关闭到托盘）；Python 0.3.1 vs Rust 0.4.0 体积/启动/内存/CPU 对比见 README（0.4.1 修复图标显示，0.4.2 补充修改时间与备份时间）。
+- CI：`.github/workflows/ci.yml` 在 Windows runner 上执行 `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --test rust_core`，安装 Inno Setup 后调用 `build-rust.ps1`，上传安装包 artifact；tag `v*` 自动发布 GitHub Release。
+- 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；0.5.0 在隔离环境 UI 验证了后台扫描、设置页仓库大小/维护区布局、25→20 个快照历史清理（本地/远端一致、state 更新）、单实例第二进程退出、1 分钟自动备份检测到变化并推送（20→21 个提交）、HMCL 启动器运行时不误判为 Minecraft。
 
 ## 7. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.4.2。
-- 升级到 0.4.2 不需要迁移数据；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.5.0。
+- 升级到 0.5.0 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。

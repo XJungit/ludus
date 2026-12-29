@@ -31,17 +31,21 @@ pub fn get_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     let mut base = local.join(APP_NAME);
     let legacy = local.join(LEGACY_APP_NAME);
-    if !base.exists() && legacy.exists() {
-        if fs::rename(&legacy, &base).is_err() {
-            base = legacy;
-        }
+    if !base.exists() && legacy.exists() && fs::rename(&legacy, &base).is_err() {
+        base = legacy;
     }
     ensure_dir(&base)
 }
 
-pub fn config_path() -> PathBuf { get_home().join("config.json") }
-pub fn state_path() -> PathBuf { get_home().join("state.json") }
-pub fn repo_path() -> PathBuf { get_home().join("repo") }
+pub fn config_path() -> PathBuf {
+    get_home().join("config.json")
+}
+pub fn state_path() -> PathBuf {
+    get_home().join("state.json")
+}
+pub fn repo_path() -> PathBuf {
+    get_home().join("repo")
+}
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     let text = fs::read_to_string(path).ok()?;
@@ -95,11 +99,15 @@ pub fn save_state(state: &AppState) -> Result<(), String> {
 fn env_token() -> String {
     if let Ok(t) = env::var("LUDUS_TOKEN") {
         let t = t.trim().to_string();
-        if !t.is_empty() { return t; }
+        if !t.is_empty() {
+            return t;
+        }
     }
     if let Ok(t) = env::var("MC_CLOUD_SAVE_TOKEN") {
         let t = t.trim().to_string();
-        if !t.is_empty() { return t; }
+        if !t.is_empty() {
+            return t;
+        }
     }
     String::new()
 }
@@ -133,6 +141,9 @@ pub fn mask_token(cfg: &Config) -> String {
 
 pub fn json_i64(value: Option<&Value>, default: i64) -> i64 {
     value
-        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
         .unwrap_or(default)
 }

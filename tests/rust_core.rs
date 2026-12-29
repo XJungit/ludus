@@ -1,20 +1,28 @@
 use ludus::config;
 use ludus::dpapi;
+use ludus::process;
 use ludus::scanner;
 use ludus::service::AppService;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn unique_temp(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let path = env::temp_dir().join(format!("{prefix}_{}_{}", std::process::id(), nanos));
     fs::create_dir_all(&path).unwrap();
     path
 }
 
+#[allow(clippy::permissions_set_readonly_false)]
 fn clean_readonly(path: &Path) {
     if let Ok(md) = fs::symlink_metadata(path) {
         let mut perm = md.permissions();
@@ -37,7 +45,11 @@ fn remove_tree(path: &Path) {
         return;
     }
     clean_readonly(path);
-    let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    let _ = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
 }
 
 fn git(args: &[&str], cwd: &Path) -> String {
@@ -47,7 +59,12 @@ fn git(args: &[&str], cwd: &Path) -> String {
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .expect("run git");
-    assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
@@ -55,14 +72,22 @@ fn make_world(game: &Path, name: &str, payload: &[u8]) {
     let dir = game.join("saves").join(name);
     fs::create_dir_all(dir.join("region")).unwrap();
     fs::write(dir.join("level.dat"), payload).unwrap();
-    fs::write(dir.join("region").join("r.0.0.mca"), b"region-bytes".repeat(16)).unwrap();
+    fs::write(
+        dir.join("region").join("r.0.0.mca"),
+        b"region-bytes".repeat(16),
+    )
+    .unwrap();
     fs::write(dir.join("session.lock"), b"lock-must-be-excluded").unwrap();
 }
 
 #[test]
 fn compatibility_and_core_flow() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Key hash must match the Python baseline (0.3.1) for the real root.
-    assert_eq!(scanner::root_slug(Path::new(r"D:\GAME\MC\.minecraft")), "minecraft_46d75e");
+    assert_eq!(
+        scanner::root_slug(Path::new(r"D:\GAME\MC\.minecraft")),
+        "minecraft_46d75e"
+    );
 
     // DPAPI roundtrip and Python-compatible base64 DPAPI payload.
     let enc = dpapi::encrypt_token("unit-test-token").unwrap();
@@ -87,17 +112,35 @@ fn compatibility_and_core_flow() {
         .arg(&remote)
         .output()
         .unwrap();
-    assert!(bare.status.success(), "{}", String::from_utf8_lossy(&bare.stderr));
+    assert!(
+        bare.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bare.stderr)
+    );
 
-    let svc = AppService::default();
+    let svc = AppService;
     let cfg = svc
-        .save_settings(&remote.to_string_lossy(), "main", &[game.to_string_lossy().to_string()], Some("test-token"))
+        .save_settings(
+            &remote.to_string_lossy(),
+            "main",
+            &[game.to_string_lossy().to_string()],
+            Some("test-token"),
+        )
         .unwrap();
     assert!(cfg.token_enc.len() > 20);
     assert_eq!(config::get_token(&cfg).unwrap(), "test-token");
     assert_eq!(config::mask_token(&cfg), "<configured>");
-    let raw_cfg: serde_json::Value = serde_json::from_str(&fs::read_to_string(home.join("config.json")).unwrap()).unwrap();
-    for key in ["repo", "branch", "roots", "device_id", "token_enc", "auto_backup", "close_to_tray"] {
+    let raw_cfg: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(home.join("config.json")).unwrap()).unwrap();
+    for key in [
+        "repo",
+        "branch",
+        "roots",
+        "device_id",
+        "token_enc",
+        "auto_backup",
+        "close_to_tray",
+    ] {
         assert!(raw_cfg.get(key).is_some(), "missing config key {key}");
     }
     assert!(raw_cfg.get("token_enc").unwrap().as_str().unwrap() != "test-token");
@@ -105,69 +148,142 @@ fn compatibility_and_core_flow() {
     let worlds = svc.list_worlds(&cfg);
     let names: Vec<String> = worlds.iter().map(|w| w.name.clone()).collect();
     assert_eq!(names.len(), 3, "{names:?}");
-    assert!(names.contains(&"Alpha".to_string()) && names.contains(&"Beta".to_string()) && names.contains(&"新世界".to_string()));
+    assert!(
+        names.contains(&"Alpha".to_string())
+            && names.contains(&"Beta".to_string())
+            && names.contains(&"新世界".to_string())
+    );
     assert!(worlds.iter().all(|w| w.instance == "default"));
     let slug = scanner::root_slug(&game);
-    assert!(worlds.iter().any(|w| w.key == format!("{slug}/default/Alpha")));
+    assert!(worlds
+        .iter()
+        .any(|w| w.key == format!("{slug}/default/Alpha")));
 
     // Initial backup of all worlds.
     let res = svc.backup(&cfg, &worlds, false, true, None).unwrap();
     assert!(res.changed && res.worlds.len() == 3, "{res:?}");
-    let commit_count_1: usize = git(&["rev-list", "--count", "HEAD"], &remote).trim().parse().unwrap();
+    let commit_count_1: usize = git(&["rev-list", "--count", "HEAD"], &remote)
+        .trim()
+        .parse()
+        .unwrap();
     assert_eq!(commit_count_1, 1);
     let state = svc.get_state();
     for w in &worlds {
-        assert!(state.worlds.get(&w.key).map(|s| !s.fingerprint.is_empty()).unwrap_or(false));
+        assert!(state
+            .worlds
+            .get(&w.key)
+            .map(|s| !s.fingerprint.is_empty())
+            .unwrap_or(false));
     }
     // session.lock must not be uploaded.
     let tree = git(&["ls-tree", "-r", "--name-only", "HEAD"], &remote);
     assert!(!tree.contains("session.lock"), "{tree}");
     assert!(tree.contains("manifest.json"));
-    let stored_level = git(&["show", &format!("HEAD:worlds/{slug}/default/Alpha/level.dat")], &remote);
+    let stored_level = git(
+        &[
+            "show",
+            &format!("HEAD:worlds/{slug}/default/Alpha/level.dat"),
+        ],
+        &remote,
+    );
     assert_eq!(stored_level, "alpha-level");
 
-    // Unchanged backup creates no commit, and resets fingerprint if needed.
+    // Unchanged backup creates no commit and skips touching the repository copy.
+    let repo_alpha_level = home
+        .join("repo")
+        .join("worlds")
+        .join(format!("{slug}/default/Alpha/level.dat"));
+    let repo_mtime_before = fs::metadata(&repo_alpha_level).unwrap().modified().unwrap();
     let res2 = svc.backup(&cfg, &worlds, false, true, None).unwrap();
     assert!(!res2.changed);
-    let commit_count_2: usize = git(&["rev-list", "--count", "HEAD"], &remote).trim().parse().unwrap();
+    assert_eq!(
+        fs::metadata(&repo_alpha_level).unwrap().modified().unwrap(),
+        repo_mtime_before
+    );
+    let commit_count_2: usize = git(&["rev-list", "--count", "HEAD"], &remote)
+        .trim()
+        .parse()
+        .unwrap();
     assert_eq!(commit_count_2, 1);
-    assert!(svc.auto_backup_candidates(&worlds, &svc.get_state()).is_empty());
+    assert!(svc
+        .auto_backup_candidates(&worlds, &svc.get_state())
+        .is_empty());
 
     // Local change -> one new auto-backup candidate -> one commit.
     let alpha = worlds.iter().find(|w| w.name == "Alpha").unwrap().clone();
     let beta = worlds.iter().find(|w| w.name == "Beta").unwrap().clone();
-    fs::write(alpha.source.join("region").join("r.0.0.mca"), b"alpha-changed").unwrap();
+    fs::write(
+        alpha.source.join("region").join("r.0.0.mca"),
+        b"alpha-changed",
+    )
+    .unwrap();
     let candidates = svc.auto_backup_candidates(&svc.list_worlds(&cfg), &svc.get_state());
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].name, "Alpha");
-    let res3 = svc.backup(&cfg, &candidates, false, false, None).unwrap();
+    let res3 = svc.backup(&cfg, &candidates, false, true, None).unwrap();
     assert!(res3.changed);
-    let commit_count_3: usize = git(&["rev-list", "--count", "HEAD"], &remote).trim().parse().unwrap();
+    let commit_count_3: usize = git(&["rev-list", "--count", "HEAD"], &remote)
+        .trim()
+        .parse()
+        .unwrap();
     assert_eq!(commit_count_3, 2);
-    assert!(svc.auto_backup_candidates(&svc.list_worlds(&cfg), &svc.get_state()).is_empty());
+    assert!(svc
+        .auto_backup_candidates(&svc.list_worlds(&cfg), &svc.get_state())
+        .is_empty());
 
     // Backing up one world must preserve manifest metadata for the others.
-    let manifest: serde_json::Value = serde_json::from_str(&git(&["show", "HEAD:manifest.json"], &remote)).unwrap();
-    assert!(manifest["worlds"].as_object().unwrap().keys().any(|k| k.ends_with("/Beta")));
-    assert!(manifest["worlds"].as_object().unwrap().keys().any(|k| k.ends_with("/新世界")));
+    let manifest: serde_json::Value =
+        serde_json::from_str(&git(&["show", "HEAD:manifest.json"], &remote)).unwrap();
+    assert!(manifest["worlds"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|k| k.ends_with("/Beta")));
+    assert!(manifest["worlds"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|k| k.ends_with("/新世界")));
 
     // History contains the commits; restore snapshot to new directory, never overwrite.
     let hist = svc.history(&cfg, &alpha, 30).unwrap();
     assert!(hist.len() >= 2, "{hist:?}");
-    let restore_copy = svc.restore(&cfg, &alpha, Some(&hist[0].sha), false, None).unwrap();
+    let restore_copy = svc
+        .restore(&cfg, &alpha, Some(&hist[0].sha), false, None)
+        .unwrap();
     assert_eq!(restore_copy.action, "copy");
     let restored_path = PathBuf::from(&restore_copy.path);
     assert!(restored_path.exists() && restored_path != alpha.source);
-    assert_eq!(fs::read(restored_path.join("region").join("r.0.0.mca")).unwrap(), b"alpha-changed");
+    assert_eq!(
+        fs::read(restored_path.join("region").join("r.0.0.mca")).unwrap(),
+        b"alpha-changed"
+    );
 
     // Restore replace: old save is moved to a backup sibling, never deleted.
-    fs::write(alpha.source.join("region").join("r.0.0.mca"), b"alpha-latest-local").unwrap();
-    let restore_replace = svc.restore(&cfg, &alpha, Some(&hist[0].sha), true, None).unwrap();
-    assert_eq!(restore_replace.action, "replace");
-    let backup_path = PathBuf::from(restore_replace.backup.clone().unwrap());
-    assert!(backup_path.is_dir());
-    assert_eq!(fs::read(backup_path.join("region").join("r.0.0.mca")).unwrap(), b"alpha-latest-local");
-    assert_eq!(fs::read(alpha.source.join("region").join("r.0.0.mca")).unwrap(), b"alpha-changed");
+    // Skipped when the developer has Minecraft open on this machine (the product guard blocks it).
+    if process::is_game_running().is_empty() {
+        fs::write(
+            alpha.source.join("region").join("r.0.0.mca"),
+            b"alpha-latest-local",
+        )
+        .unwrap();
+        let restore_replace = svc
+            .restore(&cfg, &alpha, Some(&hist[0].sha), true, None)
+            .unwrap();
+        assert_eq!(restore_replace.action, "replace");
+        let backup_path = PathBuf::from(restore_replace.backup.clone().unwrap());
+        assert!(backup_path.is_dir());
+        assert_eq!(
+            fs::read(backup_path.join("region").join("r.0.0.mca")).unwrap(),
+            b"alpha-latest-local"
+        );
+        assert_eq!(
+            fs::read(alpha.source.join("region").join("r.0.0.mca")).unwrap(),
+            b"alpha-changed"
+        );
+    } else {
+        println!("skipping restore-replace assertion: Minecraft is currently running");
+    }
 
     // Cloud list is independent of local saves; deleting local Beta still lists it.
     remove_tree(&beta.source);
@@ -185,27 +301,60 @@ fn compatibility_and_core_flow() {
     // Restore cloud-only Beta in place.
     let restored_cloud = svc.restore_cloud_world(&cfg, cloud_beta, None).unwrap();
     assert_eq!(PathBuf::from(&restored_cloud.path), beta.source);
-    assert_eq!(fs::read(beta.source.join("level.dat")).unwrap(), b"beta-level");
+    assert_eq!(
+        fs::read(beta.source.join("level.dat")).unwrap(),
+        b"beta-level"
+    );
     assert!(!beta.source.join("session.lock").exists());
 
     // Existing local save must not be overwritten by cloud restore.
     fs::write(beta.source.join("marker.txt"), b"keep-me").unwrap();
-    let cloud_beta2 = svc.list_cloud_worlds(&cfg, None).unwrap().into_iter().find(|c| c.name == "Beta").unwrap();
+    let cloud_beta2 = svc
+        .list_cloud_worlds(&cfg, None)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "Beta")
+        .unwrap();
     let restored_second = svc.restore_cloud_world(&cfg, &cloud_beta2, None).unwrap();
     assert_ne!(PathBuf::from(&restored_second.path), beta.source);
-    assert_eq!(fs::read(beta.source.join("marker.txt")).unwrap(), b"keep-me");
+    assert_eq!(
+        fs::read(beta.source.join("marker.txt")).unwrap(),
+        b"keep-me"
+    );
 
     // Foreign remote update must block backup unless conflict copy requested.
     let other = td.join("other");
-    let clone = Command::new("git").args(["clone"]).arg(&remote).arg(&other).output().unwrap();
-    assert!(clone.status.success(), "{}", String::from_utf8_lossy(&clone.stderr));
+    let clone = Command::new("git")
+        .args(["clone"])
+        .arg(&remote)
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert!(
+        clone.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clone.stderr)
+    );
     fs::write(other.join("other.txt"), b"x").unwrap();
     git(&["add", "-A"], &other);
-    git(&["-c", "user.name=Other", "-c", "user.email=o@local", "commit", "-m", "other device"], &other);
+    git(
+        &[
+            "-c",
+            "user.name=Other",
+            "-c",
+            "user.email=o@local",
+            "commit",
+            "-m",
+            "other device",
+        ],
+        &other,
+    );
     git(&["push"], &other);
     fs::write(alpha.source.join("local-new.txt"), b"local-data").unwrap();
     let worlds_now = svc.list_worlds(&cfg);
-    let err = svc.backup(&cfg, &worlds_now, false, true, None).unwrap_err();
+    let err = svc
+        .backup(&cfg, &worlds_now, false, true, None)
+        .unwrap_err();
     assert!(err.contains("远端仓库已被其他设备更新"), "{err}");
     let conflict = svc.backup(&cfg, &worlds_now, true, true, None).unwrap();
     assert!(conflict.conflict_copy);
@@ -213,16 +362,35 @@ fn compatibility_and_core_flow() {
     assert!(tree2.contains("conflicts/"), "{tree2}");
 
     // Delete cloud copy only: local files and other cloud metadata stay intact.
-    let beta_now = worlds_now.iter().find(|w| w.name == "Beta").unwrap().clone();
+    let beta_now = worlds_now
+        .iter()
+        .find(|w| w.name == "Beta")
+        .unwrap()
+        .clone();
     let del = svc.delete_cloud_world(&cfg, &beta_now, None).unwrap();
     assert!(del.changed);
-    assert!(beta_now.source.join("level.dat").is_file(), "local world must never be deleted");
+    assert!(
+        beta_now.source.join("level.dat").is_file(),
+        "local world must never be deleted"
+    );
     assert!(!svc.get_state().worlds.contains_key(&beta_now.key));
     let tree3 = git(&["ls-tree", "-r", "--name-only", "HEAD"], &remote);
-    assert!(!tree3.contains(&format!("worlds/{slug}/default/Beta/")), "{tree3}");
-    let manifest3: serde_json::Value = serde_json::from_str(&git(&["show", "HEAD:manifest.json"], &remote)).unwrap();
-    assert!(!manifest3["worlds"].as_object().unwrap().keys().any(|k| k.ends_with("/Beta")));
-    assert!(manifest3["worlds"].as_object().unwrap().keys().any(|k| k.ends_with("/Alpha")));
+    assert!(
+        !tree3.contains(&format!("worlds/{slug}/default/Beta/")),
+        "{tree3}"
+    );
+    let manifest3: serde_json::Value =
+        serde_json::from_str(&git(&["show", "HEAD:manifest.json"], &remote)).unwrap();
+    assert!(!manifest3["worlds"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|k| k.ends_with("/Beta")));
+    assert!(manifest3["worlds"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|k| k.ends_with("/Alpha")));
     // Auto backup must not re-upload a cloud-deleted world.
     fs::write(beta_now.source.join("local-after-delete.txt"), b"x").unwrap();
     let cands_after = svc.auto_backup_candidates(&svc.list_worlds(&cfg), &svc.get_state());
@@ -234,7 +402,189 @@ fn compatibility_and_core_flow() {
     assert!(cfg_auto.auto_backup.enabled && cfg_auto.auto_backup.interval_minutes == 15);
     let cfg_auto2 = svc.set_auto_backup(false, 30).unwrap();
     assert!(!cfg_auto2.auto_backup.enabled);
-    assert_eq!(svc.set_close_to_tray(false).unwrap().close_to_tray, false);
+    assert!(!svc.set_close_to_tray(false).unwrap().close_to_tray);
 
+    remove_tree(&td);
+}
+
+#[test]
+fn content_fingerprint_and_incremental_copy() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let td = unique_temp("ludus_rust_scan_");
+    let src = td.join("src");
+    let dst = td.join("dst");
+    fs::create_dir_all(src.join("region")).unwrap();
+    fs::write(src.join("level.dat"), b"aaaa").unwrap();
+    fs::write(src.join("region").join("r.0.0.mca"), b"region-bytes").unwrap();
+    fs::write(src.join("session.lock"), b"lock").unwrap();
+
+    let (count, size, modified, fp1) = scanner::world_scan(&src);
+    assert_eq!(count, 2);
+    assert!(size > 0.0);
+    assert!(modified.is_some());
+    assert!(fp1.starts_with("v2:"), "{fp1}");
+    let legacy1 = scanner::legacy_metadata_fingerprint(&src);
+
+    scanner::copy_world(&src, &dst).unwrap();
+    assert_eq!(fs::read(dst.join("level.dat")).unwrap(), b"aaaa");
+    assert!(!dst.join("session.lock").exists());
+    let region_mtime_dst = fs::metadata(dst.join("region").join("r.0.0.mca"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let src_modified = fs::metadata(src.join("level.dat"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(
+        fs::metadata(dst.join("level.dat"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        src_modified
+    );
+
+    // Same length and same mtime, different bytes: content fingerprint must detect it.
+    fs::write(src.join("level.dat"), b"bbbb").unwrap();
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(src.join("level.dat"))
+        .unwrap();
+    file.set_modified(src_modified).unwrap();
+    drop(file);
+    let fp2 = scanner::world_fingerprint(&src);
+    assert_ne!(fp1, fp2);
+    assert_eq!(scanner::legacy_metadata_fingerprint(&src), legacy1);
+
+    // Incremental copy: changed file is replaced even with identical mtime; unchanged files keep destination mtime.
+    scanner::copy_world(&src, &dst).unwrap();
+    assert_eq!(fs::read(dst.join("level.dat")).unwrap(), b"bbbb");
+    assert_eq!(
+        fs::metadata(dst.join("region").join("r.0.0.mca"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        region_mtime_dst
+    );
+
+    // Deleted source files are pruned from the mirror; new files appear.
+    fs::remove_file(src.join("level.dat")).unwrap();
+    fs::write(src.join("new.txt"), b"new").unwrap();
+    scanner::copy_world(&src, &dst).unwrap();
+    assert!(!dst.join("level.dat").exists());
+    assert_eq!(fs::read(dst.join("new.txt")).unwrap(), b"new");
+    assert!(!dst.join("session.lock").exists());
+    remove_tree(&td);
+}
+
+#[test]
+fn legacy_migration_and_history_prune() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let td = unique_temp("ludus_rust_prune_");
+    let home = td.join("home");
+    let game = td.join("game");
+    let remote = td.join("remote.git");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(game.join("saves")).unwrap();
+    env::set_var("LUDUS_HOME", &home);
+    env::remove_var("LUDUS_TOKEN");
+    env::remove_var("MC_CLOUD_SAVE_TOKEN");
+    make_world(&game, "Alpha", b"alpha-level");
+    let bare = Command::new("git")
+        .args(["init", "--bare", "-b", "main"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(bare.status.success());
+    let svc = AppService;
+    let cfg = svc
+        .save_settings(
+            &remote.to_string_lossy(),
+            "main",
+            &[game.to_string_lossy().to_string()],
+            Some("test-token"),
+        )
+        .unwrap();
+    let worlds = svc.list_worlds(&cfg);
+    assert_eq!(worlds.len(), 1);
+    svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    let state = svc.get_state();
+    let fp = state
+        .worlds
+        .get(&worlds[0].key)
+        .unwrap()
+        .fingerprint
+        .clone();
+    assert!(fp.starts_with("v2:"), "{fp}");
+
+    // Simulate a 0.4.x state fingerprint: migration should not flag a backup.
+    let mut legacy_state = state.clone();
+    legacy_state
+        .worlds
+        .get_mut(&worlds[0].key)
+        .unwrap()
+        .fingerprint = scanner::legacy_metadata_fingerprint(&worlds[0].source);
+    config::save_state(&legacy_state).unwrap();
+    let scans = svc.scan_worlds(&cfg);
+    let mut migrated_state = svc.get_state();
+    assert!(svc.migrate_fingerprints(&mut migrated_state, &scans));
+    assert!(migrated_state
+        .worlds
+        .get(&worlds[0].key)
+        .unwrap()
+        .fingerprint
+        .starts_with("v2:"));
+    assert!(svc
+        .auto_backup_candidates_from_scans(&scans, &migrated_state)
+        .is_empty());
+    config::save_state(&migrated_state).unwrap();
+
+    // Create more snapshots, then prune to the newest 2.
+    for i in 0..4 {
+        fs::write(
+            worlds[0].source.join("region").join("r.0.0.mca"),
+            format!("snapshot-{i}"),
+        )
+        .unwrap();
+        svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    }
+    let commits_before: usize = git(&["rev-list", "--count", "HEAD"], &remote)
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(commits_before, 5);
+    let head_before = git(&["rev-parse", "HEAD"], &remote).trim().to_string();
+    let tree_before = git(&["rev-parse", "HEAD^{tree}"], &remote)
+        .trim()
+        .to_string();
+    let pruned = svc.prune_history(&cfg, 2, None).unwrap();
+    assert_eq!(pruned.removed, 3);
+    assert_eq!(pruned.kept, 2);
+    assert_ne!(pruned.new_head, head_before);
+    assert_eq!(git(&["rev-list", "--count", "HEAD"], &remote).trim(), "2");
+    assert_eq!(
+        git(&["rev-parse", "HEAD^{tree}"], &remote).trim(),
+        tree_before
+    );
+    assert_eq!(git(&["rev-parse", "HEAD"], &remote).trim(), pruned.new_head);
+    assert_eq!(
+        svc.get_state().last_remote_commit.as_deref(),
+        Some(pruned.new_head.as_str())
+    );
+    let hist = svc.history(&cfg, &worlds[0], 10).unwrap();
+    assert_eq!(hist.len(), 2);
+    // New backups continue to work after pruning.
+    fs::write(
+        worlds[0].source.join("region").join("r.0.0.mca"),
+        b"after-prune",
+    )
+    .unwrap();
+    let scans_after = svc.scan_worlds(&cfg);
+    let state_after = svc.get_state();
+    let cands = svc.auto_backup_candidates_from_scans(&scans_after, &state_after);
+    assert_eq!(cands.len(), 1);
+    let res = svc.backup(&cfg, &cands, false, true, None).unwrap();
+    assert!(res.changed);
+    assert_eq!(git(&["rev-list", "--count", "HEAD"], &remote).trim(), "3");
     remove_tree(&td);
 }

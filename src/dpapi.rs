@@ -13,7 +13,10 @@ unsafe fn dpapi(input: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
         cbData: input.len() as u32,
         pbData: input.as_ptr() as *mut u8,
     };
-    let mut out_blob = CRYPT_INTEGER_BLOB { cbData: 0, pbData: ptr::null_mut() };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: ptr::null_mut(),
+    };
     let ok = if encrypt {
         CryptProtectData(
             &in_blob,
@@ -57,7 +60,9 @@ pub fn encrypt_token(token: &str) -> Result<String, String> {
 }
 
 pub fn decrypt_token(enc: &str) -> Result<String, String> {
-    let raw = B64.decode(enc.trim()).map_err(|e| format!("Token 数据格式无效：{e}"))?;
+    let raw = B64
+        .decode(enc.trim())
+        .map_err(|e| format!("Token 数据格式无效：{e}"))?;
     let plain = unsafe { dpapi(&raw, false)? };
     String::from_utf8(plain).map_err(|e| format!("Token 解密内容不是有效文本：{e}"))
 }
