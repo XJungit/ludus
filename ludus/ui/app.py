@@ -6,12 +6,13 @@ import os
 import queue
 import threading
 from collections import deque
+from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 from .theme import THEME, apply_style, draw_logo
 from .icons import world_icon
 from ..application.app_service import AppService
-from ..domain import WorldInfo
+from ..domain import CloudWorldInfo, WorldInfo
 
 def _enable_dpi_awareness() -> None:
     if os.name != "nt":
@@ -48,6 +49,10 @@ class App:
         self.detail_image: tk.PhotoImage | None = None
         self._icon_cache: dict[tuple, tk.PhotoImage] = {}
         self.hist_rows: list[dict] = []
+        self.cloud_worlds: list[CloudWorldInfo] = []
+        self.selected_cloud: CloudWorldInfo | None = None
+        self.cloud_loaded = False
+        self._cloud_loading = False
         self.q: queue.Queue = queue.Queue()
         self._pending: deque = deque()
         self._poll_job = None
@@ -93,7 +98,7 @@ class App:
         nav = tk.Frame(bar, bg=THEME["PANEL"])
         nav.pack(side="left", padx=(36, 0))
         self.nav_buttons = {}
-        for key, label in [("overview", "存档库"), ("worlds", "存档列表"), ("history", "历史快照"), ("settings", "设置")]:
+        for key, label in [("overview", "存档库"), ("worlds", "本地存档"), ("cloud", "云端存档"), ("history", "历史快照"), ("settings", "设置")]:
             btn = tk.Button(nav, text=label, bg=THEME["PANEL"], fg=THEME["MUTED"], activebackground=THEME["PANEL"],
                             activeforeground=THEME["TEXT"], relief="flat", font=("Segoe UI", 11), padx=14, pady=6,
                             command=lambda k=key: self._nav(k))
@@ -138,6 +143,8 @@ class App:
             pass
         elif name == "worlds":
             self._render_table()
+        elif name == "cloud":
+            self._ensure_cloud_content()
         elif name == "history":
             self._refresh_history_selector()
         elif name == "settings":
@@ -416,7 +423,7 @@ class App:
         if keys != list(self._cards.keys()):
             self._destroy_cards()
             if not keys:
-                self._empty_label = tk.Label(self.cards_frame, text="未发现存档，请到「设置」添加游戏根目录", bg=THEME["PANEL"], fg=THEME["MUTED"], font=("Segoe UI", 11))
+                self._empty_label = tk.Label(self.cards_frame, text="未发现本地存档；如云端已有备份，请到顶部「云端存档」查看并恢复", bg=THEME["PANEL"], fg=THEME["MUTED"], font=("Segoe UI", 11))
                 self._empty_label.pack(padx=20, pady=40)
                 return
             for w in self.worlds:
@@ -583,6 +590,163 @@ class App:
                 self.hist_list.insert("end", "暂无云端快照")
         self._run_async(task, on_success=done, label="读取历史快照")
 
+    # ---------- cloud archives (independent of local saves) ----------
+    def _build_cloud(self, parent: tk.Frame) -> None:
+        head = tk.Frame(parent, bg=THEME["BG"])
+        head.pack(fill="x", padx=24, pady=(20, 10))
+        tk.Label(head, text="云端存档", bg=THEME["BG"], fg=THEME["TEXT"], font=("Segoe UI Semibold", 22)).pack(side="left")
+        tk.Label(head, text="  来自 GitHub 私有仓库；即使本地存档丢失也可恢复", bg=THEME["BG"], fg=THEME["MUTED"], font=("Segoe UI", 10)).pack(side="left", pady=(8, 0))
+        self.cloud_refresh_btn = ttk.Button(head, text="刷新云端", command=self._load_cloud_worlds)
+        self.cloud_refresh_btn.pack(side="right", padx=6)
+
+        wrap = tk.Frame(parent, bg=THEME["PANEL"])
+        wrap.pack(fill="both", expand=True, padx=24, pady=(0, 18))
+        table_frame = tk.Frame(wrap, bg=THEME["PANEL"])
+        table_frame.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
+        cols = ("name", "instance", "last", "local", "commit")
+        self.cloud_table = ttk.Treeview(table_frame, columns=cols, show="headings", selectmode="browse")
+        for c, title, width in [("name", "存档", 170), ("instance", "实例 / 版本", 140), ("last", "最近备份", 150), ("local", "本地状态", 90), ("commit", "快照", 90)]:
+            self.cloud_table.heading(c, text=title)
+            self.cloud_table.column(c, width=width, anchor="w")
+        self.cloud_table.tag_configure("missing", foreground=THEME["WARN"])
+        self.cloud_table.pack(side="left", fill="both", expand=True)
+        sb = ttk.Scrollbar(table_frame, orient="vertical", command=self.cloud_table.yview)
+        self.cloud_table.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.cloud_table.bind("<<TreeviewSelect>>", self._on_cloud_select)
+
+        right = tk.Frame(wrap, bg=THEME["PANEL"], width=320)
+        right.pack(side="right", fill="y", padx=12, pady=12)
+        right.pack_propagate(False)
+        tk.Label(right, text="云端恢复", bg=THEME["PANEL"], fg=THEME["TEXT"], font=("Segoe UI Semibold", 12)).pack(anchor="w", pady=(6, 10))
+        self.cloud_detail_name = tk.Label(right, text="未选择", bg=THEME["PANEL"], fg=THEME["TEXT"], font=("Segoe UI Semibold", 13))
+        self.cloud_detail_name.pack(anchor="w")
+        self.cloud_detail_badge = tk.Label(right, text="", bg=THEME["CARD"], fg=THEME["ACCENT"], font=("Segoe UI", 9), padx=8, pady=3)
+        self.cloud_detail_badge.pack(anchor="w", pady=(4, 8))
+        self.cloud_detail_meta = tk.Label(right, text="", bg=THEME["PANEL"], fg=THEME["MUTED"], font=("Segoe UI", 9), justify="left", wraplength=260)
+        self.cloud_detail_meta.pack(anchor="w")
+        self.cloud_detail_status = tk.Label(right, text="", bg=THEME["PANEL"], fg=THEME["WARN"], font=("Segoe UI Semibold", 9), justify="left", wraplength=260)
+        self.cloud_detail_status.pack(anchor="w", pady=(6, 0))
+        self.cloud_restore_btn = ttk.Button(right, text="从云端恢复到本地", style="Accent.TButton", command=self.restore_selected_cloud)
+        self.cloud_restore_btn.pack(fill="x", pady=(16, 4))
+        self.cloud_restore_btn.configure(state="disabled")
+        tk.Label(right, text="本地原目录不存在时直接恢复回原位置；若已存在则另存为 _restored_时间 的新目录，绝不覆盖现有存档。", bg=THEME["PANEL"], fg=THEME["MUTED"], font=("Segoe UI", 9), justify="left", wraplength=260).pack(anchor="w", pady=(4, 0))
+
+    def _ensure_cloud_content(self) -> None:
+        if not self.cloud_loaded and not self._cloud_loading:
+            self._load_cloud_worlds()
+        elif self.cloud_loaded:
+            self._render_cloud_table()
+
+    def _load_cloud_worlds(self) -> None:
+        if not self.cfg.get("repo"):
+            messagebox.showwarning("未配置", "请先在「设置」中填写 GitHub 私有仓库", parent=self.root)
+            self._nav("settings")
+            return
+        if self._cloud_loading:
+            return
+        self._cloud_loading = True
+        self.cloud_loaded = False
+        self.cloud_restore_btn.configure(state="disabled")
+        self.cloud_refresh_btn.configure(state="disabled")
+        for item in self.cloud_table.get_children():
+            self.cloud_table.delete(item)
+        self.cloud_table.insert("", "end", iid="loading", values=("正在从云端读取存档列表...", "", "", "", ""))
+        self.cloud_detail_name.configure(text="正在读取云端存档...")
+        self.cloud_detail_badge.configure(text="")
+        self.cloud_detail_meta.configure(text="")
+        self.cloud_detail_status.configure(text="", fg=THEME["MUTED"])
+        result: dict = {"worlds": None}
+        state: dict = {"ok": False}
+        def task(log):
+            result["worlds"] = self.svc.list_cloud_worlds(self.cfg, progress=log)
+        def done():
+            self.cloud_worlds = result["worlds"] or []
+            self.cloud_loaded = True
+            state["ok"] = True
+            self._render_cloud_table()
+        def finished():
+            self._cloud_loading = False
+            self.cloud_refresh_btn.configure(state="normal")
+            if not state["ok"]:
+                self._render_cloud_table()
+        self._run_async(task, on_success=done, on_done=finished, label="读取云端存档列表")
+
+    def _render_cloud_table(self) -> None:
+        if not hasattr(self, "cloud_table"):
+            return
+        for item in self.cloud_table.get_children():
+            self.cloud_table.delete(item)
+        if not self.cloud_worlds:
+            self.cloud_table.insert("", "end", iid="empty", values=("云端暂无存档（或尚未读取成功）", "", "", "", ""))
+            self.selected_cloud = None
+            self._update_cloud_detail()
+            return
+        local_keys = {w.key for w in self.worlds}
+        chosen_key = self.selected_cloud.key if self.selected_cloud else None
+        chosen_idx = 0
+        for idx, cw in enumerate(self.cloud_worlds):
+            exists = cw.key in local_keys
+            last = (cw.last_backup_at or "").replace("T", " ")[:16] or "—"
+            tags = () if exists else ("missing",)
+            self.cloud_table.insert("", "end", iid=str(idx), values=(cw.name, cw.instance, last, "本地存在" if exists else "本地缺失", (cw.last_commit or "—")[:8]), tags=tags)
+            if cw.key == chosen_key:
+                chosen_idx = idx
+        self.selected_cloud = self.cloud_worlds[chosen_idx]
+        self.cloud_table.selection_set(str(chosen_idx))
+        self._update_cloud_detail()
+
+    def _on_cloud_select(self, event=None) -> None:
+        sel = self.cloud_table.selection()
+        if len(sel) != 1:
+            return
+        try:
+            idx = int(sel[0])
+        except ValueError:
+            return
+        if 0 <= idx < len(self.cloud_worlds):
+            self.selected_cloud = self.cloud_worlds[idx]
+            self._update_cloud_detail()
+
+    def _update_cloud_detail(self) -> None:
+        cw = self.selected_cloud
+        if not cw:
+            self.cloud_detail_name.configure(text="未选择云端存档")
+            self.cloud_detail_badge.configure(text="")
+            self.cloud_detail_meta.configure(text="")
+            self.cloud_detail_status.configure(text="")
+            self.cloud_restore_btn.configure(state="disabled")
+            return
+        exists = any(w.key == cw.key for w in self.worlds)
+        last = (cw.last_backup_at or "").replace("T", " ")[:16] or "未知"
+        self.cloud_detail_name.configure(text=cw.name)
+        self.cloud_detail_badge.configure(text=cw.instance)
+        self.cloud_detail_meta.configure(text=f"最近备份：{last}\n最新快照：{(cw.last_commit or '—')[:8]}\n本地状态：{'本地存在' if exists else '本地缺失'}\n恢复目录：\n{cw.target_parent}")
+        self.cloud_detail_status.configure(text="本地缺失：可从云端直接恢复到原位置" if not exists else "本地存在；可另存为新目录", fg=THEME["WARN"] if not exists else THEME["ACCENT"])
+        self.cloud_restore_btn.configure(state="normal")
+
+    def restore_selected_cloud(self) -> None:
+        cw = self.selected_cloud
+        if not cw:
+            messagebox.showwarning("未选择", "请先在列表中选择一个云端存档", parent=self.root)
+            return
+        msg = f"将从云端最新快照恢复《{cw.name}》。\n\n恢复目录：{cw.target_parent}\n本地原目录不存在时会直接恢复回原位置；若已存在则另存为 _restored_时间 的目录，不会覆盖现有存档。\n\n确定继续吗？"
+        if not messagebox.askyesno("从云端恢复到本地", msg, parent=self.root, icon="question"):
+            return
+        result: dict = {}
+        def task(log):
+            r = self.svc.restore_cloud_world(cw, progress=log)
+            result.update(r)
+            log("恢复完成：" + r["path"])
+        def done():
+            self.reload_worlds()
+            if "cloud" in self.views:
+                self._render_cloud_table()
+            path = result.get("path", "")
+            self._log("云端存档已恢复到本地：" + path)
+            messagebox.showinfo("恢复完成", f"《{cw.name}》已从云端恢复到：\n{path}\n\n本地存档列表已刷新。", parent=self.root)
+        self._run_async(task, on_success=done, label="从云端恢复：" + cw.name)
+
     # ---------- settings ----------
     def _build_settings(self, parent: tk.Frame) -> None:
         head = tk.Frame(parent, bg=THEME["BG"])
@@ -671,6 +835,9 @@ class App:
         self.cfg = self.svc.set_close_to_tray(bool(self.close_to_tray_var.get()))
         self._update_repo_chip()
         self.set_token.delete(0, "end")
+        self.cloud_loaded = False
+        self.cloud_worlds = []
+        self.selected_cloud = None
         self.reload_worlds()
         self._load_settings_form()
         self._schedule_auto_backup(announce=True)
@@ -687,6 +854,9 @@ class App:
         self.svc.save_settings(cfg["repo"], cfg["branch"], cfg.get("roots", []))
         token = self.set_token.get().strip()
         if token: self.svc.set_token(token)
+        self.cloud_loaded = False
+        self.cloud_worlds = []
+        self.selected_cloud = None
         def task(log):
             log("正在测试远端连接...")
             self.svc.test_connection(progress=log)
@@ -708,6 +878,9 @@ class App:
         if self.view == "worlds":
             if "worlds" in self.views:
                 self._render_table()
+        elif self.view == "cloud":
+            if "cloud" in self.views and self.cloud_loaded:
+                self._render_cloud_table()
         elif self.view == "history":
             if "history" in self.views:
                 self._refresh_history_selector(load=not (self.busy or bool(self._pending)))

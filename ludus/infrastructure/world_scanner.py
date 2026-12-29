@@ -29,6 +29,35 @@ def default_roots() -> list[Path]:
     return result
 
 
+def root_slug(root: Path | str) -> str:
+    resolved = Path(root).expanduser().resolve()
+    return sanitize(resolved.name) + "_" + hashlib.sha1(str(resolved).lower().encode("utf-8")).hexdigest()[:6]
+
+
+def root_for_key(roots: list[Path | str], key: str) -> Path:
+    prefix = key.split("/", 1)[0]
+    resolved_roots = [Path(r).expanduser().resolve() for r in roots]
+    for root in resolved_roots:
+        if root_slug(root) == prefix:
+            return root
+    return resolved_roots[0] if resolved_roots else Path.cwd()
+
+
+def restore_parent(roots: list[Path | str], key: str, instance: str) -> Path:
+    """Choose the save folder for restoring a cloud-only archive to its original game root."""
+    root = root_for_key(roots, key)
+    if instance and instance != "default":
+        candidates = (
+            root / "versions" / instance / "saves",
+            root / "instances" / instance / ".minecraft" / "saves",
+            root / "instances" / instance / "saves",
+        )
+        for candidate in candidates:
+            if candidate.parent.is_dir():
+                return candidate
+    return root / "saves"
+
+
 def _candidate_world_dirs(root: Path) -> list[tuple[str, Path]]:
     """Return (instance_label, saves_dir) pairs for common launcher layouts."""
     patterns = [
@@ -56,7 +85,7 @@ def discover_worlds(roots: list[Path | str]) -> list[WorldInfo]:
         root = Path(raw).expanduser().resolve()
         if not root.is_dir():
             continue
-        root_slug = sanitize(root.name) + "_" + hashlib.sha1(str(root).lower().encode("utf-8")).hexdigest()[:6]
+        slug = root_slug(root)
         for instance, saves_dir in _candidate_world_dirs(root):
             if not saves_dir.is_dir():
                 continue
@@ -69,7 +98,7 @@ def discover_worlds(roots: list[Path | str]) -> list[WorldInfo]:
                 if not (world_dir / "level.dat").is_file():
                     continue
                 seen.add(resolved)
-                key = f"{root_slug}/{instance}/{sanitize(world_dir.name)}"
+                key = f"{slug}/{instance}/{sanitize(world_dir.name)}"
                 found.append(WorldInfo(key=key, name=world_dir.name, instance=instance, source=resolved, root=root))
     found.sort(key=lambda w: w.key)
     return found

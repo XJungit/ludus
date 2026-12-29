@@ -1,6 +1,6 @@
 ; Inno Setup installer for Ludus
 #define MyAppName "Ludus"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.3.1"
 #define MyAppPublisher "Ludus"
 #define MyAppExeName "Ludus.exe"
 #define MyAppDir "..\dist\Ludus"

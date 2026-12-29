@@ -1,4 +1,4 @@
-# Ludus 架构说明（v0.3.0 基线）
+# Ludus 架构说明（v0.3.1 基线）
 
 > 当前实现为 Python 3.12+ / Tkinter 基线；下一步将按既定方向迁移到 **Rust + Slint** 原生实现，迁移期间保留本文件中的功能契约与数据兼容约束。
 
@@ -31,7 +31,7 @@ CLI 是 `application` 的薄适配层；UI 与核心严格解耦。
 | `process_guard.py` | Win32 Toolhelp32 快照检测 `javaw.exe`，异常回退 tasklist（无窗口） |
 | `sync_service.py` | 备份（冲突中止/冲突副本）、历史、恢复（新目录/替换前备份）、删除云端副本、写入本地变化指纹 |
 | `app_service.py` | UI/CLI 共用门面：设置、自动备份配置、候选筛选、备份/历史/恢复/删除、测试连接 |
-| `ui/app.py` | 深色 UI、懒加载视图、卡片控件复用、图标缓存、事件驱动轮询、串行任务队列、自动备份定时器、托盘生命周期 |
+| `ui/app.py` | 深色 UI、懒加载视图、卡片控件复用、图标缓存、事件驱动轮询、串行任务队列、自动备份定时器、托盘生命周期、**云端存档独立视图** |
 | `ui/tray.py` | 纯 ctypes Win32 托盘：隐藏窗口在线程内建消息循环，左键/右键菜单通过队列通知 Tk 线程 |
 
 ## 3. 数据与状态
@@ -50,6 +50,12 @@ CLI 是 `application` 的薄适配层；UI 与核心严格解耦。
 3. 复制存档文件到本地工作库对应目录，更新 manifest，提交 `[backup] ...` 并推送。
 4. 更新 state（含本地文件指纹 `fingerprint`）。
 5. 若 Git 无文件变化：不推送新提交，仅把最新指纹补写进 state，避免自动备份重复触发网络操作。
+
+### 云端存档独立列表与恢复
+- `sync_service.list_cloud_worlds` 先 `git fetch`，再读取远端 HEAD 的 `ls-tree` 与 `manifest.json`，按 `worlds/<root>/<instance>/<name>` 枚举全部云端存档；不依赖本地 `saves` 目录。
+- `AppService.list_cloud_worlds` 计算每个存档的本地存在状态与恢复目标目录（匹配 root_slug 与 versions/instances 布局，找不到则落到 root/saves）。
+- `restore` 规则：本地原目录不存在时，直接把快照恢复到原路径；本地原目录存在且非替换模式时，另存为 `<name>_restored_<时间>`，绝不覆盖现有存档。
+- UI 顶部新增「云端存档」标签页：显示全部云端存档、最近备份、快照与「本地存在/本地缺失」；「从云端恢复到本地」为异步任务，完成后刷新本地列表与云端状态。
 
 ### 自动备份
 - 设置页启用后，通过 Tk `after` 定时器按固定间隔触发；最小化/托盘隐藏时定时器继续运行。
@@ -88,6 +94,7 @@ CLI 是 `application` 的薄适配层；UI 与核心严格解耦。
 - `tests/e2e.py`：隔离 `LUDUS_HOME` + 临时游戏目录 + 本地 bare remote，覆盖初始化、备份、历史、恢复、冲突、冲突副本、UI 冒烟、删除云端及本地文件完好。
 - `tests/test_queue.py`：首任务运行中立即提交第二个删除，断言两者均成功且本地存档保留。
 - `tests/test_auto_backup.py`：无变化跳过、有变化单次提交、游戏运行跳过并在退出后恢复、删除云端的世界不被自动回传、间隔校验、禁用停表、托盘隐藏与左键恢复。
+- `tests/test_cloud_restore.py`：上传后删除本地存档目录，验证 `list_worlds` 为空但云端列表仍显示、UI 标记「本地缺失」、点击恢复后原位置文件逐字节还原；再次删除后服务层恢复同样成功。
 
 ## 7. 后续（Rust + Slint 迁移约束）
 

@@ -2,7 +2,7 @@
 
 Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工具。目前支持 Minecraft Java 世界（包括 PCL2 / HMCL 版本隔离、Prism 实例和官方启动器布局），核心与数据模型面向后续扩展更多游戏存档。
 
-当前版本：**0.3.0**（Python + Tkinter 基线；Rust + Slint 原生重写将在后续提交中替换）。
+当前版本：**0.3.1**（Python + Tkinter 基线；Rust + Slint 原生重写将在后续提交中替换）。
 
 ## 特性
 
@@ -10,6 +10,7 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 - Git 内容寻址增量备份，每次备份一个 commit；未变化文件不重复上传。
 - 远端冲突保护：其他设备更新过远端时中止备份，或保存冲突副本，绝不静默覆盖。
 - 历史快照与恢复：恢复到同级新目录，或替换现有存档（替换前自动把旧存档备份为 `<名称>_backup_<时间戳>`）。
+- **云端存档独立列表**：「云端存档」标签页直接读取 GitHub 远端仓库，不依赖本地文件；即使本地存档被删或丢失，也能在列表中看到并一键恢复。本地原目录不存在时直接恢复回原位置；若原目录仍在则另存为 `_restored_时间` 新目录，绝不覆盖现有存档。
 - 删除云端存档：两次确认（先警告，再输入/复制存档名称）；只删除 GitHub 仓库中的云端副本，**本地存档不会被删除**。
 - **自动备份**：在设置页启用并选择 1–1440 分钟的固定间隔；只更新已备份过的存档，新存档需先手动备份一次；检测到 Minecraft 运行或文件无变化时自动跳过；出错只写日志不弹窗打断。
 - **托盘后台**：关闭窗口或点击「隐藏到托盘」后在系统托盘继续运行并执行自动备份；左键恢复，右键菜单可打开主界面、立即检查并备份、退出。
@@ -21,7 +22,7 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 
 ### 运行成品
 
-- 安装包：`dist/installer/Ludus-Setup-0.3.0.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
+- 安装包：`dist/installer/Ludus-Setup-0.3.1.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
 - 默认安装目录：`%LOCALAPPDATA%\Programs\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
 - 用户端无需安装 Python；备份功能需要系统 `git.exe`（Git for Windows）。
 
@@ -42,13 +43,13 @@ python -m ludus.main --help      # 命令行帮助
 & .\build.ps1
 ```
 
-脚本先以 PyInstaller `--onedir --optimize 2 --noupx` 生成 `dist\Ludus\Ludus.exe` + `_internal`，再调用 Inno Setup 生成 `dist\installer\Ludus-Setup-0.3.0.exe`。
+脚本先以 PyInstaller `--onedir --optimize 2 --noupx` 生成 `dist\Ludus\Ludus.exe` + `_internal`，再调用 Inno Setup 生成 `dist\installer\Ludus-Setup-0.3.1.exe`。
 
 ## 使用说明（GUI）
 
 1. 首次启动进入「设置」：填写 GitHub 私有仓库（`owner/repo`）、分支、Fine-grained PAT（仅授予该仓库 Contents 读写），添加游戏根目录；点「测试连接」「保存设置」。
-2. 回到「存档库」：选择存档后可立即备份、查看历史/恢复、打开本地目录或删除云端存档。
-3. 「存档列表」支持勾选多个存档后「备份选中」。
+2. 回到「存档库」：选择本地存档后可立即备份、查看历史/恢复、打开本地目录或删除云端存档。
+3. 「本地存档」支持多选后「备份选中」；「云端存档」显示 GitHub 远端的所有存档，并明确标记本地存在/本地缺失。即使本地存档丢失，也可在「云端存档」中选中后点击「从云端恢复到本地」。
 4. 自动备份：在设置页勾选「启用自动备份」，填写间隔分钟数并保存。启用后每 N 分钟检查一次已同步存档的本地变化，有变化才执行备份；窗口最小化或隐藏到托盘后仍会继续。
 5. 托盘：在设置中可选「关闭窗口时隐藏到托盘」；也可随时点击顶部「隐藏到托盘」。右键托盘图标可「打开主界面 / 立即检查并备份 / 退出 Ludus」。
 6. 若关闭了「关闭窗口时隐藏到托盘」，关闭窗口将直接退出程序；自动备份随之停止。
@@ -80,6 +81,7 @@ python -m ludus.main --help      # 命令行帮助
 python tests/e2e.py           # 备份 / 历史 / 恢复 / 冲突 / 删除云端端到端（隔离临时 HOME 与本地 bare remote）
 python tests/test_queue.py     # 快速连续删除两个云端存档：必须全部完成
 python tests/test_auto_backup.py  # 自动备份变化检测、跳过规则、删除后不回传、托盘恢复
+python tests/test_cloud_restore.py  # 删除本地存档后仍可从云端列表看到并恢复（UI + 服务）
 ```
 
 所有测试都设置 `LUDUS_HOME` 指向临时目录，不会读写你的真实云端仓库。

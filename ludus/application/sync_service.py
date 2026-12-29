@@ -65,10 +65,19 @@ def _check_remote_conflict(git: GitBackend, state: dict) -> bool:
 
 def _write_manifest(cfg: dict, worlds: list[WorldInfo], stats: dict[str, dict], ts: str) -> None:
     path = config_store.repo_path() / "manifest.json"
+    existing_worlds: dict = {}
+    if path.is_file():
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(old, dict) and isinstance(old.get("worlds"), dict):
+                existing_worlds = old["worlds"]
+        except (ValueError, OSError, TypeError):
+            existing_worlds = {}
     data = {
         "generated_at": ts,
         "device_id": cfg.get("device_id", ""),
-        "worlds": {},
+        # Keep metadata for archives that were not part of this backup run.
+        "worlds": dict(existing_worlds),
     }
     for w in worlds:
         data["worlds"][w.key] = {
@@ -181,6 +190,58 @@ def history(cfg: dict, world: WorldInfo, limit: int = 20) -> list[dict[str, str]
     return git.log(world.repo_path, limit)
 
 
+def list_cloud_worlds(cfg: dict, *, progress: Progress | None = None) -> list[dict[str, str]]:
+    """List every archive present in the remote HEAD, independently of local files."""
+    def log(msg: str) -> None:
+        if progress:
+            progress(msg)
+
+    git = make_backend(cfg)
+    git.ensure_init()
+    log("拉取远端...")
+    git.fetch()
+    remote = git.remote_head()
+    if not remote:
+        return []
+    paths = git.remote_tree_paths(remote)
+    keys: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        if len(parts) >= 5 and parts[0] == "worlds":
+            keys.add("/".join(parts[1:4]))
+    manifest: dict = {}
+    raw = git.show_file(remote, "manifest.json")
+    if raw:
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict) and isinstance(data.get("worlds"), dict):
+                manifest = data["worlds"]
+        except (ValueError, TypeError):
+            manifest = {}
+    result: list[dict[str, str]] = []
+    for key in sorted(keys):
+        parts = key.split("/")
+        if len(parts) < 3:
+            continue
+        meta = manifest.get(key) if isinstance(manifest.get(key), dict) else {}
+        repo_path = "worlds/" + key
+        last_commit = git.last_commit_for_path(remote, repo_path)
+        last_backup_at = str(meta.get("last_backup_at") or "")
+        if not last_backup_at:
+            # Older backups rewrote manifest.json with only the worlds backed up
+            # in that run; fall back to the last commit touching the archive.
+            last_backup_at = git.last_commit_date_for_path(remote, repo_path)
+        result.append({
+            "key": key,
+            "name": str(meta.get("name") or parts[2]),
+            "instance": str(meta.get("instance") or parts[1]),
+            "last_backup_at": last_backup_at,
+            "last_commit": last_commit,
+            "repo_path": repo_path,
+        })
+    return result
+
+
 def restore(
     cfg: dict,
     world: WorldInfo,
@@ -222,7 +283,9 @@ def restore(
             shutil.move(str(world.source), str(backup))
             shutil.move(str(staged), str(world.source))
             return {"action": "replace", "path": str(world.source), "backup": str(backup), "commit": rev}
-        target = parent / f"{world.name}_restored_{stamp}"
+        target = world.source
+        if target.exists():
+            target = parent / f"{world.name}_restored_{stamp}"
         shutil.move(str(staged), str(target))
         return {"action": "copy", "path": str(target), "commit": rev}
     finally:

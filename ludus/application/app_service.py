@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from ..domain import WorldInfo
+from ..domain import CloudWorldInfo, WorldInfo
 from ..infrastructure import config_store, process_guard, world_scanner
 
 Progress = Callable[[str], None]
@@ -112,6 +112,45 @@ class AppService:
     def history(self, world: WorldInfo, limit: int = 30) -> list[dict]:
         from . import sync_service
         return sync_service.history(self.ensure_configured(), world, limit)
+
+    def list_cloud_worlds(self, cfg: dict | None = None, progress: Progress | None = None) -> list[CloudWorldInfo]:
+        """Cloud archives exist independently of local folders; missing local saves are still listed."""
+        from . import sync_service
+        cfg = cfg or self.ensure_configured()
+        entries = sync_service.list_cloud_worlds(cfg, progress=progress)
+        roots = self.effective_roots(cfg)
+        local_keys = {w.key for w in world_scanner.discover_worlds(roots)}
+        result: list[CloudWorldInfo] = []
+        for item in entries:
+            parent = world_scanner.restore_parent(roots, item["key"], item["instance"])
+            result.append(CloudWorldInfo(
+                key=item["key"],
+                name=item["name"],
+                instance=item["instance"],
+                last_backup_at=item["last_backup_at"],
+                last_commit=item["last_commit"],
+                repo_path=item["repo_path"],
+                local_exists=item["key"] in local_keys,
+                target_parent=str(parent),
+            ))
+        return result
+
+    def restore_cloud_world(self, cloud: CloudWorldInfo, progress: Progress | None = None) -> dict:
+        """Restore a cloud archive to a new local folder, even if the local save is gone."""
+        from . import sync_service
+        cfg = self.ensure_configured()
+        roots = self.effective_roots(cfg)
+        parent = world_scanner.restore_parent(roots, cloud.key, cloud.instance)
+        parent.mkdir(parents=True, exist_ok=True)
+        root = world_scanner.root_for_key(roots, cloud.key)
+        world = WorldInfo(
+            key=cloud.key,
+            name=cloud.name,
+            instance=cloud.instance,
+            source=parent / cloud.name,
+            root=root,
+        )
+        return sync_service.restore(cfg, world, commit=None, replace=False, progress=progress)
 
     def restore(self, world: WorldInfo, *, commit: str | None = None, replace: bool = False, progress: Progress | None = None) -> dict:
         from . import sync_service

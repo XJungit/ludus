@@ -29,6 +29,18 @@ class WorldInfo:
 
 
 @dataclass(frozen=True)
+class CloudWorldInfo:
+    key: str
+    name: str
+    instance: str
+    last_backup_at: str
+    last_commit: str
+    repo_path: str
+    local_exists: bool
+    target_parent: str
+
+
+@dataclass(frozen=True)
 class Snapshot:
     sha: str
     date: str

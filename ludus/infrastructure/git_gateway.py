@@ -131,6 +131,28 @@ class GitBackend:
                 rows.append({"sha": parts[0], "date": parts[1], "message": parts[2]})
         return rows
 
+    def remote_tree_paths(self, rev: str) -> list[str]:
+        out = self.run("ls-tree", "-r", "-z", "--name-only", rev).stdout
+        return [item for item in out.decode("utf-8", "replace").split("\0") if item]
+
+    def show_file(self, rev: str, path: str) -> str | None:
+        proc = self.run("show", f"{rev}:{path}", check=False)
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.decode("utf-8", "replace")
+
+    def last_commit_for_path(self, rev: str, path: str) -> str:
+        proc = self.run("log", "-1", "--format=%H", rev, "--", path, check=False)
+        if proc.returncode != 0:
+            return ""
+        return proc.stdout.decode("utf-8", "replace").strip()
+
+    def last_commit_date_for_path(self, rev: str, path: str) -> str:
+        proc = self.run("log", "-1", "--format=%cI", rev, "--", path, check=False)
+        if proc.returncode != 0:
+            return ""
+        return proc.stdout.decode("utf-8", "replace").strip()
+
     def export_tree(self, commit: str, path: str, dest: Path) -> None:
         dest.mkdir(parents=True, exist_ok=True)
         data = self.run("archive", commit, path).stdout
