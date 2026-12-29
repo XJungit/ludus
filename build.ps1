@@ -24,9 +24,9 @@ $iscc = @(
   (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
 ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $iscc) { throw "未找到 Inno Setup ISCC.exe，请先安装 Inno Setup 6" }
-$iss = Join-Path $root "installer\Ludus.iss"
+$iss = Join-Path $root "installer\Ludus-Python.iss"
 & $iscc $iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
-$setup = Join-Path $root "dist\installer\Ludus-Setup-0.3.1.exe"
+$setup = Join-Path $root "dist\installer\Ludus-PySetup-0.3.1.exe"
 "构建完成：$appDir\Ludus.exe"
 "安装包：$setup"

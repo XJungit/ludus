@@ -1,0 +1,1311 @@
+use crate::model::{AppState, CloudWorldInfo, RestoreResult, Snapshot, WorldInfo};
+use crate::scanner;
+use crate::service::AppService;
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashSet, VecDeque};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
+
+slint::include_modules!();
+
+type ProgressCallback<'a> = &'a dyn Fn(&str);
+
+struct Task {
+    label: String,
+    quiet: bool,
+    run: Box<dyn FnOnce(ProgressCallback) -> Result<Outcome, String> + Send>,
+    after: After,
+    auto_next: Option<i64>,
+    conflict_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+enum After {
+    ReloadWorlds,
+    CloudList,
+    History(String),
+    Restore,
+    TestConnection,
+}
+
+#[derive(Debug)]
+enum Outcome {
+    Reload,
+    Cloud(Vec<CloudWorldInfo>),
+    History { key: String, rows: Vec<Snapshot> },
+    Restore(RestoreResult),
+    TestConnection(Option<String>),
+}
+
+struct DoneMsg {
+    label: String,
+    quiet: bool,
+    result: Result<Outcome, String>,
+    after: After,
+    auto_next: Option<i64>,
+    conflict_keys: Vec<String>,
+}
+
+struct Runtime {
+    ui: Rc<AppWindow>,
+    svc: AppService,
+    task_tx: Sender<Task>,
+    queue: RefCell<VecDeque<Task>>,
+    logs: RefCell<VecDeque<String>>,
+    worlds_data: RefCell<Vec<WorldInfo>>,
+    cloud_data: RefCell<Vec<CloudWorldInfo>>,
+    history_data: RefCell<Vec<Snapshot>>,
+    history_key: RefCell<String>,
+    auto_generation: Cell<u64>,
+    quitting: Cell<bool>,
+    hidden_in_tray: Cell<bool>,
+}
+
+thread_local! {
+    static RUNTIME: RefCell<Option<Rc<Runtime>>> = const { RefCell::new(None) };
+}
+
+fn with_rt<F: FnOnce(&Rc<Runtime>)>(f: F) {
+    let rt = RUNTIME.with(|cell| cell.borrow().clone());
+    if let Some(rt) = rt {
+        f(&rt);
+    }
+}
+
+fn post_log(message: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_rt(|rt| append_log(rt, &message));
+    });
+}
+
+fn post_done(done: DoneMsg) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_rt(|rt| handle_done(rt, done));
+    });
+}
+
+fn accent_color() -> slint::Color { slint::Color::from_rgb_u8(0x25, 0xE3, 0xC2) }
+fn warn_color() -> slint::Color { slint::Color::from_rgb_u8(0xFF, 0xC8, 0x57) }
+fn muted_color() -> slint::Color { slint::Color::from_rgb_u8(0x8B, 0x95, 0xBA) }
+fn danger_color() -> slint::Color { slint::Color::from_rgb_u8(0xFF, 0x4D, 0x7D) }
+
+fn short_sha(value: &str) -> String { value.chars().take(8).collect() }
+
+fn format_time(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed.replace('T', " ").chars().take(16).collect()
+}
+
+fn append_log(rt: &Runtime, message: &str) {
+    let mut logs = rt.logs.borrow_mut();
+    for part in message.lines() {
+        logs.push_back(part.to_string());
+    }
+    while logs.len() > 300 {
+        logs.pop_front();
+    }
+    let keep: Vec<String> = logs.iter().rev().take(4).rev().cloned().collect();
+    rt.ui.set_log_text(SharedString::from(keep.join("\n")));
+}
+
+fn update_busy_ui(rt: &Runtime) {
+    let pending = rt.queue.borrow().len() as i32;
+    rt.ui.set_pending_count(if rt.ui.get_busy() { pending } else { 0 });
+    update_statusbar(rt);
+}
+
+fn update_statusbar(rt: &Runtime) {
+    let cfg = rt.svc.get_config();
+    let state = rt.svc.get_state();
+    let last = state.last_backup_at.unwrap_or_else(|| "从未备份".to_string());
+    let world_count = rt.worlds_data.borrow().len();
+    let mut text = format!("设备 {}  ·  最近同步：{}  ·  {} 个存档", cfg.device_id, last, world_count);
+    if cfg.auto_backup.enabled {
+        text.push_str(&format!("  ·  自动备份：{} 分钟", cfg.auto_backup.interval_minutes));
+    }
+    if rt.ui.get_busy() {
+        let label = rt.ui.get_running_label().to_string();
+        if !label.is_empty() {
+            text.push_str(&format!("  ·  正在：{label}"));
+            let pending = rt.ui.get_pending_count();
+            if pending > 0 {
+                text.push_str(&format!("（队列 {pending} 项）"));
+            }
+        }
+    }
+    rt.ui.set_status_left(text.into());
+}
+
+fn update_repo_chip(rt: &Runtime) {
+    let cfg = rt.svc.get_config();
+    let repo = cfg.repo.trim();
+    let text = if repo.is_empty() { "未配置仓库".to_string() } else { format!("GitHub · {repo}") };
+    rt.ui.set_repo_chip(text.into());
+}
+
+fn update_game_status(rt: &Runtime) {
+    let pids = rt.svc.game_running();
+    if pids.is_empty() {
+        rt.ui.set_game_status_text("● Minecraft 未运行，可安全备份".into());
+        rt.ui.set_game_status_color(accent_color());
+    } else {
+        let names = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+        rt.ui.set_game_status_text(format!("● Minecraft 运行中（PID {names}，请退出后备份）").into());
+        rt.ui.set_game_status_color(danger_color());
+    }
+}
+
+fn hide_dialog(rt: &Runtime) {
+    rt.ui.set_dialog_visible(false);
+    rt.ui.set_dialog_action("".into());
+    rt.ui.set_dialog_payload("".into());
+    rt.ui.set_dialog_error("".into());
+    rt.ui.set_dialog_input("".into());
+    rt.ui.set_dialog_show_input(false);
+    rt.ui.set_dialog_show_cancel(false);
+}
+
+fn show_info(rt: &Runtime, title: &str, message: &str) {
+    rt.ui.set_dialog_title(title.into());
+    rt.ui.set_dialog_message(message.into());
+    rt.ui.set_dialog_confirm_text("确定".into());
+    rt.ui.set_dialog_cancel_text("取消".into());
+    rt.ui.set_dialog_show_cancel(false);
+    rt.ui.set_dialog_show_input(false);
+    rt.ui.set_dialog_input("".into());
+    rt.ui.set_dialog_error("".into());
+    rt.ui.set_dialog_action("".into());
+    rt.ui.set_dialog_payload("".into());
+    rt.ui.set_dialog_visible(true);
+}
+
+fn show_confirm(rt: &Runtime, title: &str, message: &str, confirm_text: &str, action: &str, payload: &str) {
+    rt.ui.set_dialog_title(title.into());
+    rt.ui.set_dialog_message(message.into());
+    rt.ui.set_dialog_confirm_text(confirm_text.into());
+    rt.ui.set_dialog_cancel_text("取消".into());
+    rt.ui.set_dialog_show_cancel(true);
+    rt.ui.set_dialog_show_input(false);
+    rt.ui.set_dialog_input("".into());
+    rt.ui.set_dialog_error("".into());
+    rt.ui.set_dialog_action(action.into());
+    rt.ui.set_dialog_payload(payload.into());
+    rt.ui.set_dialog_visible(true);
+}
+
+fn enqueue_task<F>(rt: &Rc<Runtime>, label: &str, quiet: bool, after: After, auto_next: Option<i64>, conflict_keys: Vec<String>, run: F)
+where
+    F: FnOnce(ProgressCallback) -> Result<Outcome, String> + Send + 'static,
+{
+    let task = Task {
+        label: label.to_string(),
+        quiet,
+        run: Box::new(run),
+        after,
+        auto_next,
+        conflict_keys,
+    };
+    rt.queue.borrow_mut().push_back(task);
+    if !rt.ui.get_busy() {
+        start_next_task(rt);
+    } else {
+        let count = rt.queue.borrow().len();
+        append_log(rt, &format!("已加入队列：{label}（等待 {count} 项）"));
+        rt.ui.set_pending_count(count as i32);
+        update_statusbar(rt);
+    }
+}
+
+fn start_next_task(rt: &Rc<Runtime>) {
+    let task = rt.queue.borrow_mut().pop_front();
+    let Some(task) = task else {
+        rt.ui.set_busy(false);
+        rt.ui.set_running_label("".into());
+        update_busy_ui(rt);
+        return;
+    };
+    rt.ui.set_busy(true);
+    rt.ui.set_running_label(task.label.clone().into());
+    append_log(rt, &format!("开始：{}", task.label));
+    update_busy_ui(rt);
+    if rt.task_tx.send(task).is_err() {
+        append_log(rt, "后台任务线程不可用");
+        rt.ui.set_busy(false);
+        rt.ui.set_running_label("".into());
+        update_busy_ui(rt);
+    }
+}
+
+fn handle_done(rt: &Rc<Runtime>, done: DoneMsg) {
+    rt.ui.set_busy(false);
+    rt.ui.set_running_label("".into());
+    let done_label = done.label.clone();
+    match done.result {
+        Ok(outcome) => apply_outcome(rt, outcome, &done_label),
+        Err(err) => {
+            append_log(rt, &format!("错误：{err}"));
+            match &done.after {
+                After::CloudList => {
+                    rt.ui.set_cloud_loading(false);
+                    rt.ui.set_cloud_loaded(false);
+                    rt.ui.set_cloud_detail_status("读取失败，请点击「刷新云端」重试".into());
+                    rt.ui.set_cloud_detail_status_color(danger_color());
+                }
+                After::History(key) => {
+                    if *rt.history_key.borrow() == *key {
+                        rt.ui.set_history_loading(false);
+                    }
+                }
+                _ => {}
+            }
+            if err.contains("远端仓库已被其他设备更新") && !done.conflict_keys.is_empty() {
+                let message = format!("{err}\n\n要把本地存档保存为冲突副本（不影响云端主线）吗？");
+                show_confirm(rt, "远端仓库已被其他设备更新", &message, "保存冲突副本", "backup_conflict", &done.conflict_keys.join("\n"));
+            } else if done.quiet {
+                append_log(rt, &format!("后台任务失败：{err}"));
+            } else {
+                show_info(rt, "操作失败", &err);
+            }
+        }
+    }
+    if done.auto_next.is_some() {
+        let cfg = rt.svc.get_config();
+        if cfg.auto_backup.enabled {
+            let minutes = cfg.auto_backup.interval_minutes.clamp(1, 1440) as u64;
+            schedule_auto_after(rt, Duration::from_secs(minutes * 60));
+        }
+    }
+    if !rt.queue.borrow().is_empty() {
+        start_next_task(rt);
+    } else {
+        update_busy_ui(rt);
+    }
+}
+
+fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
+    match outcome {
+        Outcome::Reload => {
+            refresh_worlds(rt);
+            if done_label.starts_with("删除云端") {
+                rt.cloud_data.borrow_mut().clear();
+                rt.ui.set_cloud_worlds(ModelRc::from(Rc::new(VecModel::from(Vec::<CloudRow>::new()))));
+                rt.ui.set_selected_cloud(-1);
+                rt.ui.set_cloud_loaded(false);
+                rt.ui.set_cloud_loading(false);
+                rt.ui.set_cloud_restore_enabled(false);
+                rt.ui.set_cloud_detail_name("未选择".into());
+                rt.ui.set_cloud_detail_instance("".into());
+                rt.ui.set_cloud_detail_meta("".into());
+                rt.ui.set_cloud_detail_status("".into());
+                rt.ui.set_cloud_detail_status_color(muted_color());
+            }
+        }
+        Outcome::Cloud(worlds) => {
+            rt.ui.set_cloud_loading(false);
+            rt.ui.set_cloud_loaded(true);
+            let rows: Vec<CloudRow> = worlds
+                .iter()
+                .map(|c| CloudRow {
+                    key: c.key.clone().into(),
+                    name: c.name.clone().into(),
+                    instance: c.instance.clone().into(),
+                    last_text: { let t = format_time(&c.last_backup_at); if t.is_empty() { "—".to_string() } else { t } }.into(),
+                    local_text: if c.local_exists { "本地存在".into() } else { "本地缺失".into() },
+                    local_exists: c.local_exists,
+                    commit_text: short_sha(&c.last_commit).into(),
+                })
+                .collect();
+            let count = worlds.len();
+            *rt.cloud_data.borrow_mut() = worlds;
+            rt.ui.set_cloud_worlds(ModelRc::from(Rc::new(VecModel::from(rows))));
+            rt.ui.set_selected_cloud(if count > 0 { 0 } else { -1 });
+            update_cloud_detail(rt);
+            append_log(rt, &format!("云端存档列表已刷新：{count} 个存档"));
+        }
+        Outcome::History { key, rows } => {
+            if *rt.history_key.borrow() == key {
+                rt.ui.set_history_loading(false);
+                let ui_rows: Vec<HistoryRow> = rows
+                    .iter()
+                    .map(|r| HistoryRow { sha: r.sha.clone().into(), date: r.date.clone().into(), message: r.message.clone().into() })
+                    .collect();
+                let count = rows.len();
+                *rt.history_data.borrow_mut() = rows;
+                rt.ui.set_history_rows(ModelRc::from(Rc::new(VecModel::from(ui_rows))));
+                rt.ui.set_selected_history(if count > 0 { 0 } else { -1 });
+                update_history_detail(rt);
+                if count == 0 {
+                    append_log(rt, "暂无云端快照");
+                }
+            }
+        }
+        Outcome::Restore(result) => {
+            refresh_worlds(rt);
+            let name = Path::new(&result.path)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "存档".to_string());
+            let message = if let Some(backup) = &result.backup {
+                format!("《{name}》已恢复到：\n{}\n\n原存档已自动备份到：\n{backup}\n\n本地存档列表已刷新。", result.path)
+            } else {
+                format!("《{name}》已恢复到：\n{}\n\n本地存档列表已刷新。", result.path)
+            };
+            show_info(rt, "恢复完成", &message);
+            append_log(rt, &format!("恢复完成：{}", result.path));
+            if let Some(backup) = &result.backup {
+                append_log(rt, &format!("原存档备份：{backup}"));
+            }
+        }
+        Outcome::TestConnection(head) => {
+            match head {
+                Some(h) => append_log(rt, &format!("测试连接成功，远端 HEAD：{}", short_sha(&h))),
+                None => append_log(rt, "测试连接成功，远端仓库为空"),
+            }
+        }
+    }
+}
+
+fn world_rows(rt: &Runtime, worlds: &[WorldInfo], state: &AppState) -> Vec<WorldRow> {
+    worlds
+        .iter()
+        .map(|w| {
+            let (count, size_mb) = scanner::world_stats(&w.source);
+            let sync = rt.svc.sync_state(state, &w.key);
+            let (status_text, status_color) = if sync.synced {
+                (format!("已同步  {}", short_sha(sync.commit.as_deref().unwrap_or(""))), accent_color())
+            } else {
+                ("未备份".to_string(), warn_color())
+            };
+            let last_backup_text = state
+                .worlds
+                .get(&w.key)
+                .map(|info| format!("最近备份：{}", format_time(&info.last_backup_at)))
+                .unwrap_or_default();
+            WorldRow {
+                key: w.key.clone().into(),
+                name: w.name.clone().into(),
+                instance: w.instance.clone().into(),
+                size_text: format!("{size_mb:.1} MB").into(),
+                files_text: format!("{count}").into(),
+                status_text: status_text.into(),
+                status_color,
+                path_text: w.source.to_string_lossy().to_string().into(),
+                last_backup_text: last_backup_text.into(),
+                synced: sync.synced,
+            }
+        })
+        .collect()
+}
+
+fn refresh_worlds(rt: &Rc<Runtime>) {
+    let cfg = rt.svc.get_config();
+    let state = rt.svc.get_state();
+    let worlds = rt.svc.list_worlds(&cfg);
+    let rows = world_rows(rt, &worlds, &state);
+    let old_selected_key = {
+        let old = rt.worlds_data.borrow();
+        let idx = rt.ui.get_selected_world();
+        if idx >= 0 { old.get(idx as usize).map(|w| w.key.clone()) } else { None }
+    };
+    let new_index = old_selected_key
+        .as_deref()
+        .and_then(|key| worlds.iter().position(|w| w.key == key))
+        .map(|i| i as i32)
+        .unwrap_or_else(|| if worlds.is_empty() { -1 } else { 0 });
+    *rt.worlds_data.borrow_mut() = worlds;
+    rt.ui.set_worlds(ModelRc::from(Rc::new(VecModel::from(rows))));
+    rt.ui.set_selected_world(new_index);
+    update_world_detail(rt);
+    update_repo_chip(rt);
+    update_statusbar(rt);
+    sync_cloud_local_status(rt);
+    ensure_history_selection(rt);
+}
+
+fn sync_cloud_local_status(rt: &Rc<Runtime>) {
+    if !rt.ui.get_cloud_loaded() {
+        return;
+    }
+    let local_keys: HashSet<String> = rt.worlds_data.borrow().iter().map(|w| w.key.clone()).collect();
+    let old_selected = rt.ui.get_selected_cloud();
+    let old_selected_key = {
+        let cloud = rt.cloud_data.borrow();
+        if old_selected >= 0 { cloud.get(old_selected as usize).map(|c| c.key.clone()) } else { None }
+    };
+    let mut cloud = rt.cloud_data.borrow_mut();
+    let mut changed = false;
+    for c in cloud.iter_mut() {
+        let exists = local_keys.contains(&c.key);
+        if c.local_exists != exists {
+            c.local_exists = exists;
+            changed = true;
+        }
+    }
+    if changed {
+        let rows: Vec<CloudRow> = cloud
+            .iter()
+            .map(|c| CloudRow {
+                key: c.key.clone().into(),
+                name: c.name.clone().into(),
+                instance: c.instance.clone().into(),
+                last_text: { let t = format_time(&c.last_backup_at); if t.is_empty() { "—".to_string() } else { t } }.into(),
+                local_text: if c.local_exists { "本地存在".into() } else { "本地缺失".into() },
+                local_exists: c.local_exists,
+                commit_text: short_sha(&c.last_commit).into(),
+            })
+            .collect();
+        let new_selected = old_selected_key
+            .as_deref()
+            .and_then(|key| cloud.iter().position(|c| c.key == key))
+            .map(|i| i as i32)
+            .unwrap_or_else(|| if cloud.is_empty() { -1 } else { 0 });
+        drop(cloud);
+        rt.ui.set_cloud_worlds(ModelRc::from(Rc::new(VecModel::from(rows))));
+        rt.ui.set_selected_cloud(new_selected);
+        update_cloud_detail(rt);
+    }
+}
+
+fn update_world_detail(rt: &Runtime) {
+    let idx = rt.ui.get_selected_world();
+    let model = rt.ui.get_worlds();
+    let row = if idx >= 0 { model.row_data(idx as usize) } else { None };
+    match row {
+        Some(row) => {
+            rt.ui.set_detail_name(row.name.clone());
+            rt.ui.set_detail_instance(row.instance.clone());
+            let meta = format!("大小：{} / {} 个文件\n本地路径：\n{}", row.size_text, row.files_text, row.path_text);
+            rt.ui.set_detail_meta(meta.into());
+            let status = if row.last_backup_text.is_empty() {
+                row.status_text.to_string()
+            } else {
+                format!("{}\n{}", row.status_text, row.last_backup_text)
+            };
+            rt.ui.set_detail_status(status.into());
+            rt.ui.set_detail_status_color(row.status_color);
+            rt.ui.set_detail_delete_enabled(row.synced);
+            rt.ui.set_detail_backup_enabled(true);
+        }
+        None => {
+            rt.ui.set_detail_name("未选择存档".into());
+            rt.ui.set_detail_instance("".into());
+            rt.ui.set_detail_meta("".into());
+            rt.ui.set_detail_status("".into());
+            rt.ui.set_detail_status_color(muted_color());
+            rt.ui.set_detail_delete_enabled(false);
+            rt.ui.set_detail_backup_enabled(false);
+        }
+    }
+}
+
+fn update_cloud_detail(rt: &Runtime) {
+    let idx = rt.ui.get_selected_cloud();
+    let data = rt.cloud_data.borrow();
+    let item = if idx >= 0 { data.get(idx as usize).cloned() } else { None };
+    match item {
+        Some(c) => {
+            let last = { let t = format_time(&c.last_backup_at); if t.is_empty() { "未知".to_string() } else { t } };
+            rt.ui.set_cloud_detail_name(c.name.clone().into());
+            rt.ui.set_cloud_detail_instance(c.instance.clone().into());
+            let meta = format!(
+                "最近备份：{}\n最新快照：{}\n本地状态：{}\n恢复目录：\n{}",
+                last,
+                short_sha(&c.last_commit),
+                if c.local_exists { "本地存在" } else { "本地缺失" },
+                c.target_parent
+            );
+            rt.ui.set_cloud_detail_meta(meta.into());
+            if c.local_exists {
+                rt.ui.set_cloud_detail_status("本地存在；可另存为新目录".into());
+                rt.ui.set_cloud_detail_status_color(accent_color());
+            } else {
+                rt.ui.set_cloud_detail_status("本地缺失：可从云端直接恢复到原位置".into());
+                rt.ui.set_cloud_detail_status_color(warn_color());
+            }
+            rt.ui.set_cloud_restore_enabled(!rt.ui.get_cloud_loading());
+        }
+        None => {
+            rt.ui.set_cloud_detail_name("未选择".into());
+            rt.ui.set_cloud_detail_instance("".into());
+            rt.ui.set_cloud_detail_meta("".into());
+            rt.ui.set_cloud_detail_status("".into());
+            rt.ui.set_cloud_detail_status_color(muted_color());
+            rt.ui.set_cloud_restore_enabled(false);
+        }
+    }
+}
+
+fn update_history_detail(rt: &Runtime) {
+    let idx = rt.ui.get_selected_history();
+    let rows = rt.history_data.borrow();
+    let row = if idx >= 0 { rows.get(idx as usize).cloned() } else { None };
+    match row {
+        Some(r) => {
+            let meta = format!("快照：{}\n日期：{}\n说明：{}", r.sha, r.date, r.message);
+            rt.ui.set_history_detail_meta(meta.into());
+            rt.ui.set_history_detail_status("将使用该快照恢复；替换前会自动备份当前存档。".into());
+            rt.ui.set_history_restore_enabled(true);
+        }
+        None => {
+            rt.ui.set_history_detail_meta("选择一条快照".into());
+            rt.ui.set_history_detail_status("从左侧选择存档，再在中间选择快照".into());
+            rt.ui.set_history_restore_enabled(false);
+        }
+    }
+}
+
+fn ensure_history_selection(rt: &Runtime) {
+    let count = rt.worlds_data.borrow().len() as i32;
+    let mut idx = rt.ui.get_history_world_index();
+    if count == 0 {
+        idx = -1;
+    } else if idx < 0 || idx >= count {
+        let sel = rt.ui.get_selected_world();
+        idx = if sel >= 0 && sel < count { sel } else { 0 };
+    }
+    rt.ui.set_history_world_index(idx);
+    if idx < 0 {
+        *rt.history_key.borrow_mut() = String::new();
+        rt.history_data.borrow_mut().clear();
+        rt.ui.set_history_rows(ModelRc::from(Rc::new(VecModel::from(Vec::<HistoryRow>::new()))));
+        rt.ui.set_history_loading(false);
+        rt.ui.set_selected_history(-1);
+        update_history_detail(rt);
+    }
+}
+
+fn world_by_index(rt: &Runtime, index: i32) -> Option<WorldInfo> {
+    if index < 0 { return None; }
+    rt.worlds_data.borrow().get(index as usize).cloned()
+}
+
+fn selected_world(rt: &Runtime) -> Option<WorldInfo> {
+    let idx = rt.ui.get_selected_world();
+    world_by_index(rt, idx)
+}
+
+fn worlds_from_keys(rt: &Runtime, payload: &str) -> Vec<WorldInfo> {
+    let keys: HashSet<String> = payload.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    rt.worlds_data.borrow().iter().filter(|w| keys.contains(&w.key)).cloned().collect()
+}
+
+fn enqueue_backup_worlds(rt: &Rc<Runtime>, worlds: Vec<WorldInfo>, force: bool, conflict_copy: bool) {
+    if worlds.is_empty() {
+        return;
+    }
+    let cfg = rt.svc.get_config();
+    let label = if conflict_copy {
+        format!("保存冲突副本（{} 个）", worlds.len())
+    } else if worlds.len() == 1 {
+        format!("备份 {}", worlds[0].name)
+    } else {
+        format!("备份全部（{} 个存档）", worlds.len())
+    };
+    let keys: Vec<String> = worlds.iter().map(|w| w.key.clone()).collect();
+    enqueue_task(rt, &label, false, After::ReloadWorlds, None, keys, move |log| {
+        let svc = AppService::default();
+        let res = svc.backup(&cfg, &worlds, conflict_copy, force, Some(log))?;
+        if res.conflict_copy {
+            log("已保存冲突副本，未覆盖云端主线。");
+        }
+        Ok(Outcome::Reload)
+    });
+}
+
+fn request_backup(rt: &Rc<Runtime>, worlds: Vec<WorldInfo>) {
+    if worlds.is_empty() {
+        return;
+    }
+    let cfg = rt.svc.get_config();
+    if cfg.repo.trim().is_empty() {
+        show_info(rt, "未配置", "请先在「设置」中填写 GitHub 私有仓库");
+        rt.ui.set_view(4);
+        load_settings_form(rt);
+        return;
+    }
+    let pids = rt.svc.game_running();
+    if !pids.is_empty() {
+        let pid_text = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+        let keys: Vec<String> = worlds.iter().map(|w| w.key.clone()).collect();
+        let message = format!("检测到 Minecraft（javaw.exe PID {pid_text}）。建议退出后备份以避免坏档。\n仍要强制继续吗？");
+        show_confirm(rt, "游戏仍在运行", &message, "仍要备份", "backup_force", &keys.join("\n"));
+        return;
+    }
+    enqueue_backup_worlds(rt, worlds, false, false);
+}
+
+fn enqueue_cloud_restore(rt: &Rc<Runtime>, cloud: CloudWorldInfo) {
+    let cfg = rt.svc.get_config();
+    let label = format!("从云端恢复：{}", cloud.name);
+    enqueue_task(rt, &label, false, After::Restore, None, vec![], move |log| {
+        let svc = AppService::default();
+        let res = svc.restore_cloud_world(&cfg, &cloud, Some(log))?;
+        log(&format!("恢复完成：{}", res.path));
+        Ok(Outcome::Restore(res))
+    });
+}
+
+fn load_cloud_worlds(rt: &Rc<Runtime>) {
+    let cfg = rt.svc.get_config();
+    if cfg.repo.trim().is_empty() {
+        show_info(rt, "未配置", "请先在「设置」中填写 GitHub 私有仓库");
+        rt.ui.set_view(4);
+        load_settings_form(rt);
+        return;
+    }
+    if rt.ui.get_cloud_loading() {
+        return;
+    }
+    rt.ui.set_cloud_loading(true);
+    rt.ui.set_cloud_loaded(false);
+    rt.ui.set_cloud_restore_enabled(false);
+    rt.ui.set_selected_cloud(-1);
+    rt.ui.set_cloud_detail_name("正在读取云端存档...".into());
+    rt.ui.set_cloud_detail_instance("".into());
+    rt.ui.set_cloud_detail_meta("".into());
+    rt.ui.set_cloud_detail_status("".into());
+    rt.ui.set_cloud_detail_status_color(muted_color());
+    rt.cloud_data.borrow_mut().clear();
+    rt.ui.set_cloud_worlds(ModelRc::from(Rc::new(VecModel::from(Vec::<CloudRow>::new()))));
+    enqueue_task(rt, "读取云端存档", false, After::CloudList, None, vec![], move |log| {
+        let svc = AppService::default();
+        let worlds = svc.list_cloud_worlds(&cfg, Some(log))?;
+        Ok(Outcome::Cloud(worlds))
+    });
+}
+
+fn load_history_for_index(rt: &Rc<Runtime>, index: i32) {
+    let Some(world) = world_by_index(rt, index) else {
+        return;
+    };
+    let key = world.key.clone();
+    *rt.history_key.borrow_mut() = key.clone();
+    rt.ui.set_history_loading(true);
+    rt.ui.set_selected_history(-1);
+    rt.ui.set_history_restore_enabled(false);
+    rt.history_data.borrow_mut().clear();
+    rt.ui.set_history_rows(ModelRc::from(Rc::new(VecModel::from(Vec::<HistoryRow>::new()))));
+    update_history_detail(rt);
+    let cfg = rt.svc.get_config();
+    let task_key = key.clone();
+    enqueue_task(rt, "读取历史快照", false, After::History(key), None, vec![], move |_log| {
+        let svc = AppService::default();
+        let rows = svc.history(&cfg, &world, 30)?;
+        Ok(Outcome::History { key: task_key, rows })
+    });
+}
+
+fn schedule_auto_after(rt: &Rc<Runtime>, duration: Duration) {
+    let generation = rt.auto_generation.get().wrapping_add(1);
+    rt.auto_generation.set(generation);
+    Timer::single_shot(duration, move || {
+        with_rt(|rt| {
+            if rt.quitting.get() {
+                return;
+            }
+            if rt.auto_generation.get() == generation {
+                run_auto_tick(rt, false);
+            }
+        });
+    });
+}
+
+fn schedule_auto_from_config(rt: &Rc<Runtime>) {
+    let cfg = rt.svc.get_config();
+    if cfg.auto_backup.enabled {
+        let minutes = cfg.auto_backup.interval_minutes.clamp(1, 1440) as u64;
+        schedule_auto_after(rt, Duration::from_secs(minutes * 60));
+    } else {
+        rt.auto_generation.set(rt.auto_generation.get().wrapping_add(1));
+    }
+}
+
+fn run_auto_tick(rt: &Rc<Runtime>, manual: bool) {
+    rt.auto_generation.set(rt.auto_generation.get().wrapping_add(1));
+    let cfg = rt.svc.get_config();
+    let enabled = cfg.auto_backup.enabled;
+    let minutes = cfg.auto_backup.interval_minutes.clamp(1, 1440) as u64;
+    if !manual && !enabled {
+        return;
+    }
+    if cfg.repo.trim().is_empty() {
+        append_log(rt, "自动备份跳过：尚未配置 GitHub 仓库");
+        if enabled {
+            schedule_auto_after(rt, Duration::from_secs(minutes * 60));
+        }
+        return;
+    }
+    if rt.ui.get_busy() || !rt.queue.borrow().is_empty() {
+        append_log(rt, "自动备份延后：当前有任务尚未完成，稍后重试");
+        if enabled {
+            schedule_auto_after(rt, Duration::from_secs(30));
+        }
+        return;
+    }
+    let pids = rt.svc.game_running();
+    if !pids.is_empty() {
+        let pid_text = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+        append_log(rt, &format!("自动备份跳过：检测到 Minecraft 运行中（PID {pid_text}）"));
+        if enabled {
+            schedule_auto_after(rt, Duration::from_secs(minutes * 60));
+        }
+        return;
+    }
+    let state = rt.svc.get_state();
+    let worlds = rt.svc.list_worlds(&cfg);
+    let candidates = rt.svc.auto_backup_candidates(&worlds, &state);
+    if candidates.is_empty() {
+        append_log(rt, "自动备份：检查完成，已同步的存档没有文件变化");
+        if enabled {
+            schedule_auto_after(rt, Duration::from_secs(minutes * 60));
+        }
+        return;
+    }
+    let names = candidates.iter().take(4).map(|w| w.name.clone()).collect::<Vec<_>>().join("、");
+    let more = if candidates.len() > 4 { "…" } else { "" };
+    append_log(rt, &format!("自动备份：发现 {} 个存档有变化（{}{}）", candidates.len(), names, more));
+    let count = candidates.len();
+    let keys: Vec<String> = candidates.iter().map(|w| w.key.clone()).collect();
+    let auto_next = if enabled { Some(minutes as i64) } else { None };
+    let worlds2 = candidates;
+    enqueue_task(rt, &format!("自动备份（{count} 个）"), true, After::ReloadWorlds, auto_next, keys, move |log| {
+        let svc = AppService::default();
+        let res = svc.backup(&cfg, &worlds2, false, false, Some(log))?;
+        if res.conflict_copy {
+            log("已保存冲突副本，未覆盖云端主线。");
+        }
+        Ok(Outcome::Reload)
+    });
+}
+
+fn load_settings_form(rt: &Runtime) {
+    let cfg = rt.svc.get_config();
+    rt.ui.set_set_repo(cfg.repo.clone().into());
+    rt.ui.set_set_branch(cfg.branch.clone().into());
+    rt.ui.set_set_token("".into());
+    rt.ui.set_set_new_root("".into());
+    let roots: Vec<SharedString> = cfg.roots.iter().map(|r| SharedString::from(r.clone())).collect();
+    rt.ui.set_set_roots(ModelRc::from(Rc::new(VecModel::from(roots))));
+    rt.ui.set_set_auto_enabled(cfg.auto_backup.enabled);
+    rt.ui.set_set_auto_interval(cfg.auto_backup.interval_minutes.to_string().into());
+    rt.ui.set_set_close_to_tray(cfg.close_to_tray);
+    let status = format!("Token 状态：{}  ·  使用 Windows DPAPI 加密保存在本机，不会写入 Git 仓库。", rt.svc.mask_token(&cfg));
+    rt.ui.set_set_token_status(status.into());
+}
+
+fn add_root_to_form(rt: &Runtime, path: &str) {
+    let path = path.trim();
+    if path.is_empty() { return; }
+    let model = rt.ui.get_set_roots();
+    let mut roots: Vec<String> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|s| s.to_string()).collect();
+    if !roots.iter().any(|r| r.to_lowercase() == path.to_lowercase()) {
+        roots.push(path.to_string());
+    }
+    let items: Vec<SharedString> = roots.into_iter().map(SharedString::from).collect();
+    rt.ui.set_set_roots(ModelRc::from(Rc::new(VecModel::from(items))));
+    rt.ui.set_set_new_root("".into());
+}
+
+fn clear_cloud_cache(rt: &Runtime) {
+    rt.ui.set_cloud_loaded(false);
+    rt.ui.set_cloud_loading(false);
+    rt.cloud_data.borrow_mut().clear();
+    rt.ui.set_cloud_worlds(ModelRc::from(Rc::new(VecModel::from(Vec::<CloudRow>::new()))));
+    rt.ui.set_selected_cloud(-1);
+    rt.ui.set_cloud_restore_enabled(false);
+    rt.ui.set_cloud_detail_name("未选择".into());
+    rt.ui.set_cloud_detail_instance("".into());
+    rt.ui.set_cloud_detail_meta("".into());
+    rt.ui.set_cloud_detail_status("".into());
+    rt.ui.set_cloud_detail_status_color(muted_color());
+}
+
+fn show_from_tray(rt: &Rc<Runtime>) {
+    let _ = rt.ui.show();
+    rt.hidden_in_tray.set(false);
+    update_game_status(rt);
+}
+
+fn quit_app(rt: &Rc<Runtime>) {
+    rt.quitting.set(true);
+    rt.auto_generation.set(rt.auto_generation.get().wrapping_add(1));
+    let _ = slint::quit_event_loop();
+}
+
+fn wire_callbacks(rt: &Rc<Runtime>) {
+    let ui = rt.ui.clone();
+
+    {
+        let rt = rt.clone();
+        ui.on_nav(move |view| {
+            match view {
+                2 => {
+                    let cfg = rt.svc.get_config();
+                    if cfg.repo.trim().is_empty() {
+                        show_info(&rt, "未配置", "请先在「设置」中填写 GitHub 私有仓库");
+                        rt.ui.set_view(4);
+                        load_settings_form(&rt);
+                        return;
+                    }
+                    rt.ui.set_view(2);
+                    if !rt.ui.get_cloud_loaded() && !rt.ui.get_cloud_loading() {
+                        load_cloud_worlds(&rt);
+                    } else {
+                        update_cloud_detail(&rt);
+                    }
+                }
+                3 => {
+                    rt.ui.set_view(3);
+                    ensure_history_selection(&rt);
+                    let idx = rt.ui.get_history_world_index();
+                    if idx >= 0 {
+                        load_history_for_index(&rt, idx);
+                    }
+                }
+                4 => {
+                    rt.ui.set_view(4);
+                    load_settings_form(&rt);
+                }
+                _ => {
+                    rt.ui.set_view(view);
+                }
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_refresh_worlds(move || { refresh_worlds(&rt); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_select_world(move |idx| {
+            if idx >= 0 && (idx as usize) < rt.worlds_data.borrow().len() {
+                rt.ui.set_selected_world(idx);
+                update_world_detail(&rt);
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_backup_all(move || {
+            let worlds = rt.worlds_data.borrow().clone();
+            request_backup(&rt, worlds);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_backup_selected(move || {
+            if let Some(w) = selected_world(&rt) {
+                request_backup(&rt, vec![w]);
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_open_folder(move || {
+            if let Some(w) = selected_world(&rt) {
+                if w.source.is_dir() {
+                    let _ = std::process::Command::new("explorer").arg(&w.source).spawn();
+                }
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_go_history(move || {
+            rt.ui.set_view(3);
+            ensure_history_selection(&rt);
+            let idx = rt.ui.get_history_world_index();
+            if idx >= 0 {
+                load_history_for_index(&rt, idx);
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_delete_cloud(move || {
+            let Some(w) = selected_world(&rt) else { return; };
+            let state = rt.svc.get_state();
+            if !rt.svc.sync_state(&state, &w.key).synced {
+                return;
+            }
+            let cfg = rt.svc.get_config();
+            let message = format!(
+                "将删除《{}》在 GitHub 仓库 {} 中的云端副本。\n\n• 本地存档不会被删除\n• Git 历史中仍可能留存旧快照，可通过历史恢复\n\n确定要继续吗？",
+                w.name, cfg.repo
+            );
+            show_confirm(&rt, "删除云端存档 · 第 1 步确认", &message, "继续", "delete_cloud_step1", &w.key);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_refresh_cloud(move || { load_cloud_worlds(&rt); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_select_cloud(move |idx| {
+            if rt.ui.get_cloud_loading() { return; }
+            if idx >= 0 && (idx as usize) < rt.cloud_data.borrow().len() {
+                rt.ui.set_selected_cloud(idx);
+                update_cloud_detail(&rt);
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_restore_cloud(move || {
+            let idx = rt.ui.get_selected_cloud();
+            let cloud = if idx >= 0 { rt.cloud_data.borrow().get(idx as usize).cloned() } else { None };
+            let Some(c) = cloud else { return; };
+            let message = format!(
+                "将从云端最新快照恢复《{}》。\n\n恢复目录：{}\n本地原目录不存在时会直接恢复回原位置；若已存在则另存为 _restored_时间 的目录，不会覆盖现有存档。\n\n确定继续吗？",
+                c.name, c.target_parent
+            );
+            show_confirm(&rt, "从云端恢复到本地", &message, "恢复", "restore_cloud", &c.key);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_select_history_world(move |idx| {
+            if idx < 0 || (idx as usize) >= rt.worlds_data.borrow().len() { return; }
+            rt.ui.set_history_world_index(idx);
+            load_history_for_index(&rt, idx);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_select_history(move |idx| {
+            if idx >= 0 && (idx as usize) < rt.history_data.borrow().len() {
+                rt.ui.set_selected_history(idx);
+                update_history_detail(&rt);
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_refresh_history(move || {
+            let idx = rt.ui.get_history_world_index();
+            if idx >= 0 {
+                load_history_for_index(&rt, idx);
+            }
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_restore_history_copy(move || { enqueue_history_restore(&rt, false); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_restore_history_replace(move || { enqueue_history_restore(&rt, true); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_hide_to_tray(move || {
+            append_log(&rt, "已隐藏到托盘后台；自动备份会继续运行，右键托盘图标可退出。");
+            rt.hidden_in_tray.set(true);
+            let _ = rt.ui.hide();
+        });
+    }
+    {
+        ui.on_browse_root(move || {
+            let _ = std::thread::Builder::new().name("ludus-folder".into()).spawn(|| {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("选择 .minecraft 或包含 saves/versions 的游戏根目录")
+                    .pick_folder()
+                {
+                    let path = dir.to_string_lossy().to_string();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_rt(|rt| add_root_to_form(rt, &path));
+                    });
+                }
+            });
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_add_root(move || {
+            let path = rt.ui.get_set_new_root().to_string();
+            add_root_to_form(&rt, &path);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_remove_root(move |idx| {
+            let model = rt.ui.get_set_roots();
+            let mut roots: Vec<String> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|s| s.to_string()).collect();
+            if idx >= 0 && (idx as usize) < roots.len() {
+                roots.remove(idx as usize);
+            }
+            let items: Vec<SharedString> = roots.into_iter().map(SharedString::from).collect();
+            rt.ui.set_set_roots(ModelRc::from(Rc::new(VecModel::from(items))));
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_save_settings(move || { save_settings(&rt); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_test_connection(move || { test_connection(&rt); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_dialog_confirm(move || { handle_dialog_confirm(&rt); });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_dialog_cancel(move || { hide_dialog(&rt); });
+    }
+}
+
+fn enqueue_history_restore(rt: &Rc<Runtime>, replace: bool) {
+    if world_by_index(rt, rt.ui.get_history_world_index()).is_none() {
+        show_info(rt, "未选择", "请先选择一条快照");
+        return;
+    }
+    let idx = rt.ui.get_selected_history();
+    let row = if idx >= 0 { rt.history_data.borrow().get(idx as usize).cloned() } else { None };
+    let Some(row) = row else {
+        show_info(rt, "未选择", "请先选择一条快照");
+        return;
+    };
+    let message = if replace {
+        "将用该快照替换现有存档，原存档会自动备份到同级目录。确定吗？"
+    } else {
+        "将恢复到同级的新目录，不会覆盖当前存档。确定吗？"
+    };
+    show_confirm(rt, "确认恢复", message, "恢复", if replace { "hist_replace" } else { "hist_copy" }, &row.sha);
+}
+
+fn save_settings(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再保存设置。");
+        return;
+    }
+    let raw_interval = rt.ui.get_set_auto_interval().trim().to_string();
+    let minutes = match raw_interval.parse::<i64>() {
+        Ok(v) if (1..=1440).contains(&v) => v,
+        _ => {
+            show_info(rt, "间隔无效", "自动备份间隔请输入 1–1440 之间的整数分钟。");
+            return;
+        }
+    };
+    let model = rt.ui.get_set_roots();
+    let roots: Vec<String> = (0..model.row_count()).filter_map(|i| model.row_data(i)).map(|s| s.to_string()).collect();
+    let token = rt.ui.get_set_token().trim().to_string();
+    let token_opt = if token.is_empty() { None } else { Some(token.as_str()) };
+    let repo = rt.ui.get_set_repo().trim().to_string();
+    let branch = rt.ui.get_set_branch().trim().to_string();
+    let result = rt
+        .svc
+        .save_settings(&repo, &branch, &roots, token_opt)
+        .and_then(|_| rt.svc.set_auto_backup(rt.ui.get_set_auto_enabled(), minutes))
+        .and_then(|_| rt.svc.set_close_to_tray(rt.ui.get_set_close_to_tray()));
+    if let Err(err) = result {
+        show_info(rt, "保存失败", &err);
+        return;
+    }
+    clear_cloud_cache(rt);
+    refresh_worlds(rt);
+    load_settings_form(rt);
+    schedule_auto_from_config(rt);
+    append_log(rt, "设置已保存");
+    show_info(rt, "已保存", "设置已保存，存档列表已刷新；自动备份定时器已按新设置更新。");
+}
+
+fn test_connection(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再测试连接。");
+        return;
+    }
+    let mut cfg = rt.svc.get_config();
+    cfg.repo = rt.ui.get_set_repo().trim().to_string();
+    let branch = rt.ui.get_set_branch().trim().to_string();
+    cfg.branch = if branch.is_empty() { "main".to_string() } else { branch };
+    let token = rt.ui.get_set_token().trim().to_string();
+    if !token.is_empty() {
+        match crate::dpapi::encrypt_token(&token) {
+            Ok(enc) => cfg.token_enc = enc,
+            Err(err) => {
+                show_info(rt, "Token 加密失败", &err);
+                return;
+            }
+        }
+    }
+    enqueue_task(rt, "测试连接", false, After::TestConnection, None, vec![], move |log| {
+        let svc = AppService::default();
+        let head = svc.test_connection(&cfg, Some(log))?;
+        Ok(Outcome::TestConnection(head))
+    });
+}
+
+fn handle_dialog_confirm(rt: &Rc<Runtime>) {
+    let action = rt.ui.get_dialog_action().to_string();
+    let payload = rt.ui.get_dialog_payload().to_string();
+    if action.is_empty() {
+        hide_dialog(rt);
+        return;
+    }
+    match action.as_str() {
+        "restore_cloud" => {
+            hide_dialog(rt);
+            let cloud = rt.cloud_data.borrow().iter().find(|c| c.key == payload).cloned();
+            if let Some(c) = cloud {
+                enqueue_cloud_restore(rt, c);
+            }
+        }
+        "hist_copy" | "hist_replace" => {
+            hide_dialog(rt);
+            let replace = action == "hist_replace";
+            let Some(world) = world_by_index(rt, rt.ui.get_history_world_index()) else { return; };
+            let cfg = rt.svc.get_config();
+            let sha = payload;
+            enqueue_task(rt, "恢复存档", false, After::Restore, None, vec![], move |log| {
+                let svc = AppService::default();
+                let res = svc.restore(&cfg, &world, Some(&sha), replace, Some(log))?;
+                log(&format!("恢复完成：{}", res.path));
+                if let Some(backup) = &res.backup {
+                    log(&format!("原存档备份：{backup}"));
+                }
+                Ok(Outcome::Restore(res))
+            });
+        }
+        "backup_force" => {
+            hide_dialog(rt);
+            let worlds = worlds_from_keys(rt, &payload);
+            enqueue_backup_worlds(rt, worlds, true, false);
+        }
+        "backup_conflict" => {
+            hide_dialog(rt);
+            let worlds = worlds_from_keys(rt, &payload);
+            enqueue_backup_worlds(rt, worlds, true, true);
+        }
+        "delete_cloud_step1" => {
+            let world = rt.worlds_data.borrow().iter().find(|w| w.key == payload).cloned();
+            if let Some(w) = world {
+                let message = format!("请输入下方存档名称以确认删除云端存档：\n\n《{}》\n\n本地存档不会被删除；此操作仅移除 GitHub 仓库中的副本。历史快照仍可能保留。", w.name);
+                rt.ui.set_dialog_title("删除云端存档 · 第 2 步确认".into());
+                rt.ui.set_dialog_message(message.into());
+                rt.ui.set_dialog_confirm_text("确认删除".into());
+                rt.ui.set_dialog_show_cancel(true);
+                rt.ui.set_dialog_show_input(true);
+                rt.ui.set_dialog_input("".into());
+                rt.ui.set_dialog_error("".into());
+                rt.ui.set_dialog_action("delete_cloud_final".into());
+                rt.ui.set_dialog_payload(w.key.clone().into());
+            } else {
+                hide_dialog(rt);
+            }
+        }
+        "delete_cloud_final" => {
+            let world = rt.worlds_data.borrow().iter().find(|w| w.key == payload).cloned();
+            let Some(w) = world else { hide_dialog(rt); return; };
+            let typed = rt.ui.get_dialog_input().trim().to_string();
+            if typed != w.name {
+                rt.ui.set_dialog_error(format!("名称不匹配，请准确输入「{}」", w.name).into());
+                return;
+            }
+            hide_dialog(rt);
+            let cfg = rt.svc.get_config();
+            let label = format!("删除云端：{}", w.name);
+            enqueue_task(rt, &label, false, After::ReloadWorlds, None, vec![], move |log| {
+                let svc = AppService::default();
+                let _ = svc.delete_cloud_world(&cfg, &w, Some(log))?;
+                Ok(Outcome::Reload)
+            });
+        }
+        _ => { hide_dialog(rt); }
+    }
+}
+
+pub fn run() -> Result<(), slint::PlatformError> {
+    let ui = Rc::new(AppWindow::new()?);
+    let (task_tx, task_rx) = mpsc::channel::<Task>();
+    std::thread::Builder::new()
+        .name("ludus-worker".into())
+        .spawn(move || {
+            while let Ok(task) = task_rx.recv() {
+                let progress = |m: &str| { post_log(m.to_string()); };
+                let result = (task.run)(&progress);
+                post_done(DoneMsg {
+                    label: task.label,
+                    quiet: task.quiet,
+                    result,
+                    after: task.after,
+                    auto_next: task.auto_next,
+                    conflict_keys: task.conflict_keys,
+                });
+            }
+        })
+        .map_err(|e| slint::PlatformError::Other(format!("启动后台线程失败：{e}")))?;
+
+    let rt = Rc::new(Runtime {
+        ui: ui.clone(),
+        svc: AppService::default(),
+        task_tx,
+        queue: RefCell::new(VecDeque::new()),
+        logs: RefCell::new(VecDeque::new()),
+        worlds_data: RefCell::new(Vec::new()),
+        cloud_data: RefCell::new(Vec::new()),
+        history_data: RefCell::new(Vec::new()),
+        history_key: RefCell::new(String::new()),
+        auto_generation: Cell::new(0),
+        quitting: Cell::new(false),
+        hidden_in_tray: Cell::new(false),
+    });
+    RUNTIME.with(|cell| { *cell.borrow_mut() = Some(rt.clone()); });
+
+    wire_callbacks(&rt);
+    refresh_worlds(&rt);
+    load_settings_form(&rt);
+    update_game_status(&rt);
+    schedule_auto_from_config(&rt);
+    append_log(&rt, "Ludus Rust 原生版已启动");
+
+    {
+        let rt_close = rt.clone();
+        ui.window().on_close_requested(move || {
+            let cfg = rt_close.svc.get_config();
+            if cfg.close_to_tray {
+                rt_close.hidden_in_tray.set(true);
+                append_log(&rt_close, "已隐藏到托盘后台；自动备份会继续运行，右键托盘图标可退出。");
+                CloseRequestResponse::HideWindow
+            } else {
+                quit_app(&rt_close);
+                CloseRequestResponse::HideWindow
+            }
+        });
+    }
+
+    let game_timer = Timer::default();
+    game_timer.start(TimerMode::Repeated, Duration::from_secs(8), || {
+        with_rt(|rt| update_game_status(rt));
+    });
+
+    let tray = TrayIcon::new()?;
+    {
+        let rt_show = rt.clone();
+        tray.on_show_requested(move || show_from_tray(&rt_show));
+    }
+    {
+        let rt_backup = rt.clone();
+        tray.on_backup_requested(move || run_auto_tick(&rt_backup, true));
+    }
+    {
+        let rt_quit = rt.clone();
+        tray.on_quit_requested(move || quit_app(&rt_quit));
+    }
+    tray.show()?;
+    ui.show()?;
+    let _ = slint::run_event_loop();
+    RUNTIME.with(|cell| { *cell.borrow_mut() = None; });
+    let _ = tray.hide();
+    drop(game_timer);
+    Ok(())
+}

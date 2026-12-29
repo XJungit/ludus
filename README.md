@@ -2,7 +2,7 @@
 
 Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工具。目前支持 Minecraft Java 世界（包括 PCL2 / HMCL 版本隔离、Prism 实例和官方启动器布局），核心与数据模型面向后续扩展更多游戏存档。
 
-当前版本：**0.3.1**（Python + Tkinter 基线；Rust + Slint 原生重写将在后续提交中替换）。
+当前版本：**0.4.0**（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时）。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
 
 ## 特性
 
@@ -15,35 +15,40 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 - **自动备份**：在设置页启用并选择 1–1440 分钟的固定间隔；只更新已备份过的存档，新存档需先手动备份一次；检测到 Minecraft 运行或文件无变化时自动跳过；出错只写日志不弹窗打断。
 - **托盘后台**：关闭窗口或点击「隐藏到托盘」后在系统托盘继续运行并执行自动备份；左键恢复，右键菜单可打开主界面、立即检查并备份、退出。
 - **串行任务队列**：快速连续操作（例如连续删除两个云端存档）会按顺序全部执行，不再丢弃后续请求；状态栏显示当前任务与队列数量。
-- GitHub PAT 使用 Windows DPAPI 加密保存，仅当前 Windows 用户可解密；通过 `git -c http.extraheader` 传递，不写入仓库配置或 URL。
-- 深色桌面界面、Per-Monitor DPI 支持、后台线程执行所有 Git/网络操作。
+- GitHub PAT 使用 Windows DPAPI 加密保存，仅当前 Windows 用户可解密；Rust 版通过 Git 环境配置（`GIT_CONFIG_COUNT`）传递认证头，不写入仓库配置、URL 或命令行参数。
+- 深色桌面界面（Slint 1.19，软件渲染 + winit）、Per-Monitor DPI 支持、后台线程执行所有 Git/网络操作。
 
 ## 安装与构建
 
 ### 运行成品
 
-- 安装包：`dist/installer/Ludus-Setup-0.3.1.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
-- 默认安装目录：`%LOCALAPPDATA%\Programs\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
-- 用户端无需安装 Python；备份功能需要系统 `git.exe`（Git for Windows）。
+- 安装包：`dist/installer/Ludus-Setup-0.4.0.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
+- 默认安装目录：`D:\Software\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
+- 用户端无需安装 Python 或 Rust 运行时；备份功能需要系统 `git.exe`（Git for Windows）。
+- 程序为单文件 `Ludus.exe`（约 11.8 MB）。
 
-### 从源码运行
+### 从源码运行 / 重新构建（Rust 0.4.0）
 
-```powershell
-python -m ludus.main --gui       # 启动桌面窗口
-python -m ludus.main --help      # 命令行帮助
-```
-
-要求：Windows 10/11、Python 3.12+（本机验证 3.14.7）、Git 2.56+。运行时不依赖任何第三方 Python 库。
-
-### 重新构建
-
-构建依赖：Python 3.12+、PyInstaller 6.x、Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）；Pillow 仅用于构建前生成图标资源（`make_icon.py`），不会进入安装包。
+要求：Windows 10/11 x64、Rust 1.85+（本机验证 rustc/cargo 1.101.0，MSVC 工具链）、Git 2.56+。构建安装包另需 Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）。
 
 ```powershell
-& .\build.ps1
+cargo run --release                  # 从源码启动 GUI
+cargo test --test rust_core          # Rust 核心集成测试（隔离临时 HOME / 本地 bare remote）
+cargo build --release                # 生成 target\release\Ludus.exe
+pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.4.0.exe
 ```
 
-脚本先以 PyInstaller `--onedir --optimize 2 --noupx` 生成 `dist\Ludus\Ludus.exe` + `_internal`，再调用 Inno Setup 生成 `dist\installer\Ludus-Setup-0.3.1.exe`。
+依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.4.0 版本资源由 `build.rs` 写入。
+
+### Python 0.3.1 基线（保留）
+
+```powershell
+python -m ludus.main --gui           # 启动旧版桌面窗口（也可 --help 查看 CLI）
+python -m ludus.main list            # 命令行列出存档
+& .\build.ps1                          # PyInstaller + Inno Setup -> dist\installer\Ludus-PySetup-0.3.1.exe
+```
+
+要求 Python 3.12+（本机验证 3.14.7）；构建另需 PyInstaller 6.x。旧版 CLI 仍可用于脚本化操作。
 
 ## 使用说明（GUI）
 
@@ -54,23 +59,10 @@ python -m ludus.main --help      # 命令行帮助
 5. 托盘：在设置中可选「关闭窗口时隐藏到托盘」；也可随时点击顶部「隐藏到托盘」。右键托盘图标可「打开主界面 / 立即检查并备份 / 退出 Ludus」。
 6. 若关闭了「关闭窗口时隐藏到托盘」，关闭窗口将直接退出程序；自动备份随之停止。
 
-## 命令行
-
-| 命令 | 说明 |
-|---|---|
-| `python -m ludus.main init --repo <owner/repo> --root <游戏目录> [--no-token]` | 初始化仓库、根目录与 Token |
-| `python -m ludus.main list` | 列出发现的存档 |
-| `python -m ludus.main backup --all` / `backup --world <序号或名称>` | 备份全部/指定存档 |
-| `python -m ludus.main backup --all --conflict-copy` | 冲突时保存本地冲突副本 |
-| `python -m ludus.main history --world <序号或名称>` | 查看快照历史 |
-| `python -m ludus.main restore --world <序号或名称> [--commit SHA] [--replace]` | 恢复快照 |
-| `python -m ludus.main config` | 查看配置（Token 脱敏） |
-
-`--world` 可传 `list` 中的序号、完整 key 或名称片段。
-
 ## 数据与迁移
 
 - 数据目录：`%LOCALAPPDATA%\Ludus`（本地 Git 工作库、`config.json`、`state.json`）。
+- 0.4.0 与 0.3.1 共用同一数据目录与文件格式：配置键、`state.json`、`manifest.json`、Git 仓库布局（`worlds/<root_slug>/<instance>/<name>`）完全兼容；从 0.3.1 升级不会迁移或丢失数据。
 - 兼容旧版本：首次运行 Ludus 时，如果新目录不存在而旧目录 `%LOCALAPPDATA%\MCCloudSave` 存在，会自动将旧目录重命名为 `Ludus`（失败则继续使用旧目录），保留原有 Token 与同步状态。
 - 可用环境变量 `LUDUS_HOME` 指定数据目录（测试用）；兼容读取旧变量 `MC_CLOUD_SAVE_HOME` 与 `MC_CLOUD_SAVE_TOKEN`。
 - Token 只存在本机 `config.json` 的 DPAPI 密文中，不会进入 Git 仓库、日志或源码。
@@ -78,25 +70,38 @@ python -m ludus.main --help      # 命令行帮助
 ## 测试
 
 ```powershell
-python tests/e2e.py           # 备份 / 历史 / 恢复 / 冲突 / 删除云端端到端（隔离临时 HOME 与本地 bare remote）
-python tests/test_queue.py     # 快速连续删除两个云端存档：必须全部完成
-python tests/test_auto_backup.py  # 自动备份变化检测、跳过规则、删除后不回传、托盘恢复
-python tests/test_cloud_restore.py  # 删除本地存档后仍可从云端列表看到并恢复（UI + 服务）
+cargo test --test rust_core            # Rust 0.4.0 核心：备份/历史/恢复/冲突/删除云端/自动备份候选/DPAPI/兼容性
+python tests/e2e.py                    # Python 0.3.1 端到端（隔离临时 HOME 与本地 bare remote）
+python tests/test_queue.py             # 快速连续删除两个云端存档：必须全部完成
+python tests/test_auto_backup.py       # 自动备份变化检测、跳过规则、删除后不回传、托盘恢复
+python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列表看到并恢复（UI + 服务）
 ```
 
-所有测试都设置 `LUDUS_HOME` 指向临时目录，不会读写你的真实云端仓库。
+所有测试都设置 `LUDUS_HOME` 指向临时目录，不会读写真实云端仓库。
 
-## 性能（Python/Tk 基线实测）
+## 性能（本机实测，Python 0.3.1 vs Rust 0.4.0）
 
-- 窗口显示约 0.3 秒；界面初始化约 54ms；点选存档约 8ms；空闲 CPU 接近 0%（仅事件驱动轮询与后台状态探测）。
-- 典型内存约 45MB 工作集 / 22MB 私有内存；托盘隐藏时暂停周期性游戏状态探测，只保留自动备份定时器与 250ms 托盘消息轮询。
-- 打包采用 onedir（免启动解压），程序目录约 27MB，Setup 约 11.5MB。
+测试条件：同一台 Windows 机器、2560×1600 / 150% DPI、相同隔离数据（3 个存档、本地 bare remote、自动备份关闭）；启动时间从进程创建到首个可见窗口（10 ms 轮询，5 次）；内存为稳定后工作集/私有字节；CPU 为稳定 9 秒后连续 20 秒采样。
+
+| 指标 | Python 0.3.1（Tkinter） | Rust 0.4.0（Slint） |
+|---|---:|---:|
+| 程序体积 | 目录 27.0 MB（`Ludus.exe` 1.95 MB + `_internal` 25.0 MB） | 单文件 `Ludus.exe` 11.78 MB |
+| 安装包 | 11.56 MB | 6.47 MB |
+| 首次启动 | 627 ms | 212 ms |
+| 后续启动（4 次中位数） | 265 ms（251–265） | 140 ms（127–155） |
+| 空闲工作集 | 42.6 MB（42.5–43.1） | 34.1 MB（34.0–34.1） |
+| 空闲私有内存 | 21.5 MB | 14.0 MB |
+| 访问全部页面后工作集 / 私有 | 45.8 / 24.3 MB | 39.8 / 16.4 MB |
+| 空闲 CPU（单核 20 秒均值） | 0.156%（0.078–0.234） | 0.078%（0–0.156） |
+
+说明：Python 版在 5 次长采样中有 1 次出现空闲单核约 100% 的异常（工作集同时升至 59.3 MB），Rust 版未出现；表中 Python 数值取正常状态的中位数。Python 版依赖 PyInstaller 引导与 Tcl/Tk 运行时，Rust 版无运行时依赖。
 
 ## 安全与限制
 
 - Git 仓库使用私有仓库；PAT 建议使用 fine-grained token，仅授予目标仓库 Contents 读写权限，并设置过期时间。
 - GitHub 仓库建议保持 <1GB；历史快照会累积 Git 对象，可定期清理旧快照或新建归档仓库。
 - 备份时若检测到 Minecraft（`javaw.exe`）仍在运行，手动备份会要求确认，自动备份会直接跳过以避免坏档。
+- Rust 0.4.0 目前只提供 GUI；命令行操作请使用保留的 Python 0.3.1 版本。
 - 目前只支持 Minecraft Java 世界的存档发现与进程检测；其他游戏支持属于后续扩展范围。
 
 ## 架构
