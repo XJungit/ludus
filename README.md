@@ -1,0 +1,102 @@
+# Ludus · 游戏存档备份工具
+
+Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工具。目前支持 Minecraft Java 世界（包括 PCL2 / HMCL 版本隔离、Prism 实例和官方启动器布局），核心与数据模型面向后续扩展更多游戏存档。
+
+当前版本：**0.3.0**（Python + Tkinter 基线；Rust + Slint 原生重写将在后续提交中替换）。
+
+## 特性
+
+- 自动发现存档：`saves/`、`versions/<版本>/saves/`、`instances/<实例>/.minecraft/saves/`。
+- Git 内容寻址增量备份，每次备份一个 commit；未变化文件不重复上传。
+- 远端冲突保护：其他设备更新过远端时中止备份，或保存冲突副本，绝不静默覆盖。
+- 历史快照与恢复：恢复到同级新目录，或替换现有存档（替换前自动把旧存档备份为 `<名称>_backup_<时间戳>`）。
+- 删除云端存档：两次确认（先警告，再输入/复制存档名称）；只删除 GitHub 仓库中的云端副本，**本地存档不会被删除**。
+- **自动备份**：在设置页启用并选择 1–1440 分钟的固定间隔；只更新已备份过的存档，新存档需先手动备份一次；检测到 Minecraft 运行或文件无变化时自动跳过；出错只写日志不弹窗打断。
+- **托盘后台**：关闭窗口或点击「隐藏到托盘」后在系统托盘继续运行并执行自动备份；左键恢复，右键菜单可打开主界面、立即检查并备份、退出。
+- **串行任务队列**：快速连续操作（例如连续删除两个云端存档）会按顺序全部执行，不再丢弃后续请求；状态栏显示当前任务与队列数量。
+- GitHub PAT 使用 Windows DPAPI 加密保存，仅当前 Windows 用户可解密；通过 `git -c http.extraheader` 传递，不写入仓库配置或 URL。
+- 深色桌面界面、Per-Monitor DPI 支持、后台线程执行所有 Git/网络操作。
+
+## 安装与构建
+
+### 运行成品
+
+- 安装包：`dist/installer/Ludus-Setup-0.3.0.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
+- 默认安装目录：`%LOCALAPPDATA%\Programs\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
+- 用户端无需安装 Python；备份功能需要系统 `git.exe`（Git for Windows）。
+
+### 从源码运行
+
+```powershell
+python -m ludus.main --gui       # 启动桌面窗口
+python -m ludus.main --help      # 命令行帮助
+```
+
+要求：Windows 10/11、Python 3.12+（本机验证 3.14.7）、Git 2.56+。运行时不依赖任何第三方 Python 库。
+
+### 重新构建
+
+构建依赖：Python 3.12+、PyInstaller 6.x、Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）；Pillow 仅用于构建前生成图标资源（`make_icon.py`），不会进入安装包。
+
+```powershell
+& .\build.ps1
+```
+
+脚本先以 PyInstaller `--onedir --optimize 2 --noupx` 生成 `dist\Ludus\Ludus.exe` + `_internal`，再调用 Inno Setup 生成 `dist\installer\Ludus-Setup-0.3.0.exe`。
+
+## 使用说明（GUI）
+
+1. 首次启动进入「设置」：填写 GitHub 私有仓库（`owner/repo`）、分支、Fine-grained PAT（仅授予该仓库 Contents 读写），添加游戏根目录；点「测试连接」「保存设置」。
+2. 回到「存档库」：选择存档后可立即备份、查看历史/恢复、打开本地目录或删除云端存档。
+3. 「存档列表」支持勾选多个存档后「备份选中」。
+4. 自动备份：在设置页勾选「启用自动备份」，填写间隔分钟数并保存。启用后每 N 分钟检查一次已同步存档的本地变化，有变化才执行备份；窗口最小化或隐藏到托盘后仍会继续。
+5. 托盘：在设置中可选「关闭窗口时隐藏到托盘」；也可随时点击顶部「隐藏到托盘」。右键托盘图标可「打开主界面 / 立即检查并备份 / 退出 Ludus」。
+6. 若关闭了「关闭窗口时隐藏到托盘」，关闭窗口将直接退出程序；自动备份随之停止。
+
+## 命令行
+
+| 命令 | 说明 |
+|---|---|
+| `python -m ludus.main init --repo <owner/repo> --root <游戏目录> [--no-token]` | 初始化仓库、根目录与 Token |
+| `python -m ludus.main list` | 列出发现的存档 |
+| `python -m ludus.main backup --all` / `backup --world <序号或名称>` | 备份全部/指定存档 |
+| `python -m ludus.main backup --all --conflict-copy` | 冲突时保存本地冲突副本 |
+| `python -m ludus.main history --world <序号或名称>` | 查看快照历史 |
+| `python -m ludus.main restore --world <序号或名称> [--commit SHA] [--replace]` | 恢复快照 |
+| `python -m ludus.main config` | 查看配置（Token 脱敏） |
+
+`--world` 可传 `list` 中的序号、完整 key 或名称片段。
+
+## 数据与迁移
+
+- 数据目录：`%LOCALAPPDATA%\Ludus`（本地 Git 工作库、`config.json`、`state.json`）。
+- 兼容旧版本：首次运行 Ludus 时，如果新目录不存在而旧目录 `%LOCALAPPDATA%\MCCloudSave` 存在，会自动将旧目录重命名为 `Ludus`（失败则继续使用旧目录），保留原有 Token 与同步状态。
+- 可用环境变量 `LUDUS_HOME` 指定数据目录（测试用）；兼容读取旧变量 `MC_CLOUD_SAVE_HOME` 与 `MC_CLOUD_SAVE_TOKEN`。
+- Token 只存在本机 `config.json` 的 DPAPI 密文中，不会进入 Git 仓库、日志或源码。
+
+## 测试
+
+```powershell
+python tests/e2e.py           # 备份 / 历史 / 恢复 / 冲突 / 删除云端端到端（隔离临时 HOME 与本地 bare remote）
+python tests/test_queue.py     # 快速连续删除两个云端存档：必须全部完成
+python tests/test_auto_backup.py  # 自动备份变化检测、跳过规则、删除后不回传、托盘恢复
+```
+
+所有测试都设置 `LUDUS_HOME` 指向临时目录，不会读写你的真实云端仓库。
+
+## 性能（Python/Tk 基线实测）
+
+- 窗口显示约 0.3 秒；界面初始化约 54ms；点选存档约 8ms；空闲 CPU 接近 0%（仅事件驱动轮询与后台状态探测）。
+- 典型内存约 45MB 工作集 / 22MB 私有内存；托盘隐藏时暂停周期性游戏状态探测，只保留自动备份定时器与 250ms 托盘消息轮询。
+- 打包采用 onedir（免启动解压），程序目录约 27MB，Setup 约 11.5MB。
+
+## 安全与限制
+
+- Git 仓库使用私有仓库；PAT 建议使用 fine-grained token，仅授予目标仓库 Contents 读写权限，并设置过期时间。
+- GitHub 仓库建议保持 <1GB；历史快照会累积 Git 对象，可定期清理旧快照或新建归档仓库。
+- 备份时若检测到 Minecraft（`javaw.exe`）仍在运行，手动备份会要求确认，自动备份会直接跳过以避免坏档。
+- 目前只支持 Minecraft Java 世界的存档发现与进程检测；其他游戏支持属于后续扩展范围。
+
+## 架构
+
+详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
