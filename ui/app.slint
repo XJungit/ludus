@@ -1,21 +1,34 @@
 // Ludus native desktop UI (Slint 1.19)
-// Dark theme matching the Python 0.3.x baseline palette.
+// Neutral product-grade dark register: near-black surfaces, hairline hairlines only,
+// hierarchy by type weight and spacing, a single teal accent used sparingly.
 import { ListView } from "std-widgets.slint";
 
 global Theme {
-    out property <color> bg: #151A32;
-    out property <color> panel: #1D2444;
-    out property <color> card: #232C52;
-    out property <color> card-sel: #2F3C6E;
-    out property <color> border: #323D6B;
-    out property <color> accent: #25E3C2;
-    out property <color> accent-dim: #19B89C;
-    out property <color> text: #EDF1FF;
-    out property <color> muted: #8B95BA;
-    out property <color> danger: #FF4D7D;
-    out property <color> danger-dim: #D93B67;
-    out property <color> warn: #FFC857;
-    out property <color> dark-text: #0B1628;
+    out property <color> bg: #0A0C11;
+    out property <color> sidebar: #0C0E14;
+    out property <color> panel: #111419;
+    out property <color> panel-2: #161A21;
+    out property <color> card: #151920;
+    out property <color> card-2: #1C212B;
+    out property <color> card-sel: #15262B;
+    out property <color> border: #FFFFFF14;
+    out property <color> border-soft: #FFFFFF0D;
+    out property <color> accent: #2BE7C7;
+    out property <color> accent-2: #7FB6FF;
+    out property <color> accent-dim: #12B29C;
+    out property <color> text: #EDF1F6;
+    out property <color> text-2: #C2C9D5;
+    out property <color> muted: #8892A3;
+    out property <color> sublte: #5F6878;
+    out property <color> danger: #FF5D7D;
+    out property <color> danger-dim: #D33E64;
+    out property <color> danger-bg: #25131A;
+    out property <color> danger-bd: #552231;
+    out property <color> warn: #E5B45E;
+    out property <color> dark-text: #0A0D12;
+    out property <color> white-btn: #EDF1F6;
+    out property <color> white-btn-h: #FFFFFF;
+    out property <color> white-btn-p: #D3DBE6;
 }
 
 export struct WorldRow {
@@ -56,11 +69,13 @@ component ActionButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
     height: 36px;
-    border-radius: 6px;
-    background: !root.enabled ? Theme.border : (root.danger ? (ta.pressed ? Theme.danger-dim : (ta.has-hover ? #FF648F : Theme.danger)) : (root.primary ? (ta.pressed ? Theme.accent-dim : (ta.has-hover ? #3EF0D2 : Theme.accent)) : (ta.pressed ? Theme.card-sel : (ta.has-hover ? Theme.card-sel : Theme.card))));
+    border-radius: 9px;
+    border-width: 1px;
+    background: !root.enabled ? #FFFFFF08 : (root.danger ? (ta.pressed ? #35202A : (ta.has-hover ? #2C1921 : Theme.danger-bg)) : (root.primary ? (ta.pressed ? Theme.white-btn-p : (ta.has-hover ? Theme.white-btn-h : Theme.white-btn)) : (ta.pressed ? #262C37 : (ta.has-hover ? Theme.card-2 : Theme.card))));
+    border-color: !root.enabled ? Theme.border-soft : (root.danger ? Theme.danger-bd : (root.primary ? #00000000 : Theme.border));
     label := Text {
         text: root.text;
-        color: !root.enabled ? Theme.muted : (root.primary ? Theme.dark-text : (root.danger ? #FFFFFF : Theme.text));
+        color: !root.enabled ? Theme.muted : (root.primary ? Theme.dark-text : (root.danger ? #FF9AAD : Theme.text));
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 13px;
@@ -77,17 +92,29 @@ component NavButton inherits Rectangle {
     in property <string> text: "";
     in property <bool> active: false;
     callback clicked();
-    width: 92px;
-    height: 34px;
-    border-radius: 6px;
-    background: root.active ? Theme.card : (ta.has-hover ? Theme.card : transparent);
+    width: 196px;
+    height: 38px;
+    border-radius: 8px;
+    background: root.active ? #FFFFFF0F : (ta.has-hover ? #FFFFFF08 : transparent);
+    if root.active : Rectangle {
+        x: 0px;
+        y: 10px;
+        width: 3px;
+        height: 18px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
     Text {
+        x: 16px;
+        y: 0px;
+        width: 164px;
+        height: 36px;
         text: root.text;
-        color: root.active ? Theme.accent : Theme.muted;
-        horizontal-alignment: center;
+        color: root.active ? Theme.text : Theme.muted;
         vertical-alignment: center;
-        font-size: 14px;
-        font-weight: root.active ? 700 : 500;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 500;
+        overflow: elide;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -100,18 +127,18 @@ component InputBox inherits Rectangle {
     in property <string> placeholder: "";
     in property <bool> password: false;
     in property <bool> enabled: true;
-    in property <length> box-height: 36px;
+    in property <length> box-height: 38px;
     height: root.box-height;
-    border-radius: 6px;
-    background: Theme.card;
+    border-radius: 9px;
+    background: #0C0F15;
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent : Theme.border;
     clip: true;
     input := TextInput {
-        x: 10px;
-        y: 8px;
-        width: parent.width - 20px;
-        height: parent.height - 16px;
+        x: 12px;
+        y: 9px;
+        width: parent.width - 24px;
+        height: parent.height - 18px;
         text <=> root.text;
         color: Theme.text;
         font-size: 13px;
@@ -122,12 +149,12 @@ component InputBox inherits Rectangle {
         enabled: root.enabled;
     }
     if root.text.is-empty : Text {
-        x: 12px;
+        x: 13px;
         y: 0px;
-        width: parent.width - 24px;
+        width: parent.width - 26px;
         height: parent.height;
         text: root.placeholder;
-        color: Theme.muted;
+        color: Theme.sublte;
         font-size: 12px;
         vertical-alignment: center;
         overflow: elide;
@@ -141,20 +168,20 @@ component CheckRow inherits Rectangle {
     height: 28px;
     background: transparent;
     HorizontalLayout {
-        spacing: 8px;
+        spacing: 10px;
         alignment: start;
         Rectangle {
             width: 18px;
             height: 18px;
             vertical-stretch: 0;
-            border-radius: 4px;
-            background: root.checked ? Theme.accent : Theme.card;
+            border-radius: 5px;
+            background: root.checked ? Theme.accent : #0C0F15;
             border-width: 1px;
-            border-color: root.checked ? Theme.accent : Theme.border;
+            border-color: root.checked ? Theme.accent : #FFFFFF1F;
             if root.checked : Text {
                 text: "✓";
                 color: Theme.dark-text;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -162,7 +189,7 @@ component CheckRow inherits Rectangle {
         }
         Text {
             text: root.text;
-            color: Theme.text;
+            color: Theme.text-2;
             font-size: 13px;
             vertical-alignment: center;
         }
@@ -200,10 +227,10 @@ export component TrayIcon inherits SystemTrayIcon {
 
 export component AppWindow inherits Window {
     title: "Ludus · 游戏存档库";
-    preferred-width: 1360px;
-    preferred-height: 860px;
-    min-width: 1160px;
-    min-height: 740px;
+    preferred-width: 1380px;
+    preferred-height: 880px;
+    min-width: 1240px;
+    min-height: 800px;
     background: Theme.bg;
     icon: @image-url("../assets/app.png");
     default-font-family: "Microsoft YaHei UI";
@@ -308,519 +335,641 @@ export component AppWindow inherits Window {
     callback dialog-confirm();
     callback dialog-cancel();
 
-    VerticalLayout {
+    HorizontalLayout {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
         spacing: 0px;
+        alignment: start;
 
-        // ================= TOP BAR =================
+        // ================= SIDEBAR =================
         Rectangle {
-            height: 66px;
-            background: Theme.panel;
-            Image {
-                x: 22px;
-                y: 16px;
-                width: 34px;
-                height: 34px;
-                source: @image-url("../assets/app.png");
-            }
-            Text {
-                x: 64px;
-                y: 14px;
-                height: 38px;
-                text: "Ludus";
-                color: Theme.text;
-                font-size: 22px;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            HorizontalLayout {
-                x: 164px;
-                y: 16px;
-                width: 470px;
-                height: 34px;
-                spacing: 2px;
-                alignment: start;
-                NavButton { text: "存档库"; active: root.view == 0; clicked => { root.nav(0); } }
-                NavButton { text: "本地存档"; active: root.view == 1; clicked => { root.nav(1); } }
-                NavButton { text: "云端存档"; active: root.view == 2; clicked => { root.nav(2); } }
-                NavButton { text: "历史快照"; active: root.view == 3; clicked => { root.nav(3); } }
-                NavButton { text: "设置"; active: root.view == 4; clicked => { root.nav(4); } }
-            }
-            hide-btn := ActionButton {
-                x: parent.width - self.width - 20px;
-                y: 16px;
-                width: 104px;
-                text: "隐藏到托盘";
-                clicked => { root.hide-to-tray(); }
-            }
-            repo-chip := Rectangle {
-                x: hide-btn.x - self.width - 10px;
-                y: 17px;
-                height: 32px;
-                width: repo-text.preferred-width + 26px;
-                border-radius: 6px;
-                background: Theme.card;
-                clip: true;
-                repo-text := Text {
-                    x: 13px;
-                    y: 0px;
-                    height: parent.height;
-                    text: root.repo-chip;
-                    color: Theme.accent;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
+            width: 224px;
+            height: root.height;
+            background: Theme.sidebar;
+            VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                spacing: 0px;
+
+                // brand block
+                Rectangle {
+                    height: 88px;
+                    background: transparent;
+                    Image {
+                        x: 20px;
+                        y: 23px;
+                        width: 36px;
+                        height: 36px;
+                        source: @image-url("../assets/app.png");
+                    }
+                    Text {
+                        x: 64px;
+                        y: 20px;
+                        width: 148px;
+                        height: 25px;
+                        text: "Ludus";
+                        color: Theme.text;
+                        font-size: 19px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: 65px;
+                        y: 44px;
+                        width: 148px;
+                        height: 16px;
+                        text: "游戏存档库";
+                        color: Theme.sublte;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
                 }
+                // navigation
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 2px;
+                    NavButton { text: "存档库"; active: root.view == 0; clicked => { root.nav(0); } }
+                    NavButton { text: "本地存档"; active: root.view == 1; clicked => { root.nav(1); } }
+                    NavButton { text: "云端存档"; active: root.view == 2; clicked => { root.nav(2); } }
+                    NavButton { text: "历史快照"; active: root.view == 3; clicked => { root.nav(3); } }
+                    NavButton { text: "设置"; active: root.view == 4; clicked => { root.nav(4); } }
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                // repo box + tray button
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-bottom: 14px;
+                    spacing: 8px;
+                    Text {
+                        text: "GITHUB 仓库";
+                        color: Theme.sublte;
+                        font-size: 10px;
+                        font-weight: 600;
+                    }
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 8px;
+                        background: #FFFFFF08;
+                        clip: true;
+                        Text {
+                            x: 11px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width - 22px;
+                            text: root.repo-chip;
+                            color: Theme.text-2;
+                            font-size: 11.5px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    ActionButton { height: 34px; text: "隐藏到托盘"; clicked => { root.hide-to-tray(); } }
+                }
+            }
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.border-soft;
             }
         }
 
-        // ================= VIEWS =================
+        // ================= MAIN =================
         Rectangle {
-            vertical-stretch: 1;
+            width: root.width - 224px;
+            height: root.height;
             background: Theme.bg;
 
-            // ---------- VIEW 0: OVERVIEW ----------
-            if root.view == 0 : Rectangle {
-                x: 0px; y: 0px; width: parent.width; height: parent.height;
+            // ---------- views container ----------
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height - 30px;
                 background: Theme.bg;
-                VerticalLayout {
-                    padding-left: 24px; padding-right: 24px; padding-top: 16px; padding-bottom: 12px;
-                    spacing: 10px;
-                    HorizontalLayout {
-                        height: 46px;
-                        spacing: 12px;
-                        Text { text: "存档库"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "游戏存档 · 自动备份 · Git 增量同步"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
-                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                        ActionButton { width: 78px; text: "刷新"; clicked => { root.refresh-worlds(); } }
-                        ActionButton { width: 108px; text: "备份全部"; primary: true; enabled: root.worlds.length > 0; clicked => { root.backup-all(); } }
-                    }
-                    HorizontalLayout {
-                        vertical-stretch: 1;
-                        spacing: 14px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            background: Theme.panel;
-                            border-radius: 10px;
-                            clip: true;
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 8px;
-                                Text { text: "本地存档"; color: Theme.text; font-size: 15px; font-weight: 600; }
-                                if root.worlds.length == 0 : Rectangle {
-                                    vertical-stretch: 1;
-                                    background: transparent;
-                                    Text {
-                                        x: 0px; y: 40px; width: parent.width;
-                                        text: root.worlds-loading ? "正在扫描存档..." : "未发现存档，请到「设置」添加游戏根目录；本地存档消失时可到「云端存档」恢复。";
-                                        color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap;
+
+                // ---------- VIEW 0: OVERVIEW ----------
+                if root.view == 0 : Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                    background: Theme.bg;
+                    VerticalLayout {
+                        padding-left: 30px; padding-right: 30px; padding-top: 24px; padding-bottom: 16px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 12px;
+                            Text { text: "存档库"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "游戏存档 · 自动备份 · Git 增量同步"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            ActionButton { width: 78px; text: "刷新"; clicked => { root.refresh-worlds(); } }
+                            ActionButton { width: 112px; text: "备份全部"; primary: true; enabled: root.worlds.length > 0; clicked => { root.backup-all(); } }
+                        }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 16px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+                                    Text { text: "本地存档"; color: Theme.text-2; font-size: 13px; font-weight: 600; }
+                                    if root.worlds.length == 0 : Rectangle {
+                                        vertical-stretch: 1;
+                                        background: transparent;
+                                        Text {
+                                            x: 0px; y: 40px; width: parent.width;
+                                            text: root.worlds-loading ? "正在扫描存档..." : "未发现存档，请到「设置」添加游戏根目录；本地存档消失时可到「云端存档」恢复。";
+                                            color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap;
+                                        }
                                     }
-                                }
-                                if root.worlds.length > 0 : ListView {
-                                    vertical-stretch: 1;
-                                    for row[idx] in root.worlds : Rectangle {
-                                        height: 80px;
-                                        width: 100%;
-                                        border-radius: 8px;
-                                        background: idx == root.selected-world ? Theme.card-sel : (card-ta.has-hover ? Theme.card-sel : Theme.card);
-                                        border-width: 1px;
-                                        border-color: idx == root.selected-world ? Theme.accent : transparent;
-                                        clip: true;
-                                        Image { x: 12px; y: 13px; width: 54px; height: 54px; source: row.icon; }
-                                        Text { x: 80px; y: 10px; width: parent.width - 94px; text: row.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
-                                        Text { x: 80px; y: 32px; width: parent.width - 94px; text: row.instance + "  ·  " + row.files-text + " 个文件  ·  修改 " + row.modified-text; color: Theme.muted; font-size: 12px; overflow: elide; }
-                                        Text { x: 80px; y: 54px; width: parent.width - 94px; text: row.status-text + (row.last-backup-text == "从未备份" ? "" : "  ·  备份 " + row.last-backup-text); color: row.status-color; font-size: 12px; font-weight: 600; overflow: elide; }
-                                        card-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-world(idx); } }
+                                    if root.worlds.length > 0 : ListView {
+                                        vertical-stretch: 1;
+                                        for row[idx] in root.worlds : Rectangle {
+                                            height: 76px;
+                                            width: 100%;
+                                            border-radius: 11px;
+                                            background: idx == root.selected-world ? Theme.card-sel : (card-ta.has-hover ? Theme.card-2 : Theme.card);
+                                            border-width: 1px;
+                                            border-color: idx == root.selected-world ? #2BE7C766 : Theme.border-soft;
+                                            clip: true;
+                                            Image { x: 12px; y: 13px; width: 50px; height: 50px; source: row.icon; }
+                                            Text { x: 76px; y: 11px; width: parent.width - 102px; text: row.name; color: Theme.text; font-size: 14.5px; font-weight: 600; overflow: elide; }
+                                            Text { x: 76px; y: 32px; width: parent.width - 102px; text: row.instance + "  ·  " + row.files-text + " 个文件  ·  修改 " + row.modified-text; color: Theme.muted; font-size: 12px; overflow: elide; }
+                                            Text { x: 76px; y: 53px; width: parent.width - 102px; text: row.status-text + (row.last-backup-text == "从未备份" ? "" : "  ·  备份 " + row.last-backup-text); color: row.status-color; font-size: 12px; font-weight: 600; overflow: elide; }
+                                            Text { x: parent.width - 28px; y: 0px; width: 18px; height: parent.height; text: "›"; color: idx == root.selected-world ? Theme.accent : Theme.sublte; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                                            card-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-world(idx); } }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // right detail panel
-                        Rectangle {
-                            width: 340px;
-                            background: Theme.panel;
-                            border-radius: 10px;
-                            clip: true;
-                            VerticalLayout {
-                                padding: 18px;
-                                spacing: 8px;
-                                Rectangle {
-                                    height: 76px;
-                                    background: transparent;
-                                    Image { x: (parent.width - 68px) / 2; y: 2px; width: 68px; height: 68px; source: root.detail-icon; }
-                                }
-                                Text { text: root.detail-name; color: Theme.text; font-size: 20px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
-                                Rectangle {
-                                    height: 24px;
-                                    background: transparent;
-                                    if root.detail-instance != "" : Rectangle {
-                                        x: (parent.width - self.width) / 2;
-                                        y: 0px;
+                            // right detail panel
+                            Rectangle {
+                                width: 324px;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding-left: 20px; padding-right: 20px; padding-top: 20px; padding-bottom: 16px;
+                                    spacing: 8px;
+                                    Rectangle {
+                                        height: 92px;
+                                        background: transparent;
+                                        Rectangle {
+                                            x: (parent.width - 88px) / 2;
+                                            y: 0px;
+                                            width: 88px;
+                                            height: 88px;
+                                            border-radius: 22px;
+                                            background: Theme.bg;
+                                            Image { x: (parent.width - 64px) / 2; y: 11px; width: 64px; height: 64px; source: root.detail-icon; }
+                                        }
+                                    }
+                                    Text { text: root.detail-name; color: Theme.text; font-size: 19px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+                                    Rectangle {
                                         height: 22px;
-                                        width: inst-label.preferred-width + 18px;
-                                        border-radius: 4px;
-                                        background: Theme.card;
-                                        inst-label := Text { x: 9px; y: 0px; height: parent.height; text: root.detail-instance; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
+                                        background: transparent;
+                                        if root.detail-instance != "" : Rectangle {
+                                            x: (parent.width - self.width) / 2;
+                                            y: 0px;
+                                            height: 22px;
+                                            width: inst-label.preferred-width + 18px;
+                                            border-radius: 6px;
+                                            background: #FFFFFF0D;
+                                            inst-label := Text { x: 9px; y: 0px; height: parent.height; text: root.detail-instance; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
+                                        }
                                     }
-                                }
-                                Text { text: root.detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                                Text { text: root.detail-status; color: root.detail-status-color; font-size: 12px; font-weight: 600; wrap: word-wrap; }
-                                Rectangle { height: 4px; background: transparent; }
-                                ActionButton { text: "立即备份"; primary: true; enabled: root.detail-backup-enabled; clicked => { root.backup-selected(); } }
-                                ActionButton { text: "查看历史 / 恢复"; clicked => { root.go-history(); } }
-                                ActionButton { text: "打开本地文件夹"; enabled: root.detail-backup-enabled; clicked => { root.open-folder(); } }
-                                ActionButton { text: "删除云端存档"; danger: true; enabled: root.detail-delete-enabled; clicked => { root.delete-cloud(); } }
-                                Rectangle { vertical-stretch: 1; background: transparent; }
-                                Text { text: "删除云端只移除 GitHub 仓库中的副本，不会删除本地存档。"; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                            }
-                        }
-                    }
-                    // log panel
-                    Rectangle {
-                        height: 112px;
-                        background: Theme.panel;
-                        border-radius: 10px;
-                        clip: true;
-                        VerticalLayout {
-                            padding-left: 14px; padding-right: 14px; padding-top: 9px; padding-bottom: 9px;
-                            spacing: 4px;
-                            Text { text: "同步日志"; color: Theme.muted; font-size: 11px; font-weight: 600; }
-                            Rectangle {
-                                vertical-stretch: 1;
-                                background: Theme.bg;
-                                border-radius: 6px;
-                                clip: true;
-                                Text { x: 10px; y: 7px; width: parent.width - 20px; text: root.log-text; color: Theme.muted; font-family: "Consolas"; font-size: 11px; wrap: word-wrap; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---------- VIEW 1: LOCAL ARCHIVES ----------
-            if root.view == 1 : Rectangle {
-                x: 0px; y: 0px; width: parent.width; height: parent.height;
-                background: Theme.bg;
-                VerticalLayout {
-                    padding-left: 24px; padding-right: 24px; padding-top: 16px; padding-bottom: 16px;
-                    spacing: 10px;
-                    HorizontalLayout {
-                        height: 46px;
-                        spacing: 10px;
-                        Text { text: "本地存档"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "扫描游戏根目录中的全部存档"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
-                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                        ActionButton { width: 78px; text: "刷新"; clicked => { root.refresh-worlds(); } }
-                        ActionButton { width: 108px; text: "备份选中"; primary: true; enabled: root.selected-world >= 0; clicked => { root.backup-selected(); } }
-                    }
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: Theme.panel;
-                        border-radius: 10px;
-                        clip: true;
-                        // table header
-                        Rectangle {
-                            x: 0px; y: 0px; width: parent.width; height: 38px; background: Theme.panel;
-                            Text { x: 16px; y: 0px; height: parent.height; width: 170px; text: "存档"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 200px; y: 0px; height: parent.height; width: 140px; text: "实例 / 版本"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 348px; y: 0px; height: parent.height; width: 70px; text: "大小"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 426px; y: 0px; height: parent.height; width: 50px; text: "文件"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 486px; y: 0px; height: parent.height; width: 120px; text: "状态"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 614px; y: 0px; height: parent.height; width: 136px; text: "修改时间"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 758px; y: 0px; height: parent.height; width: 136px; text: "备份时间"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Text { x: 902px; y: 0px; height: parent.height; width: max(130px, parent.width - 918px); text: "本地路径"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                            Rectangle { y: 37px; width: parent.width; height: 1px; background: Theme.border; }
-                        }
-                        if root.worlds.length == 0 : Rectangle {
-                            y: 38px; width: parent.width; height: parent.height - 38px; background: transparent;
-                            Text { x: 0px; y: 80px; width: parent.width; text: root.worlds-loading ? "正在扫描存档..." : "未发现本地存档，可到「云端存档」从云端恢复。"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
-                        }
-                        if root.worlds.length > 0 : ListView {
-                            y: 38px; width: parent.width; height: parent.height - 38px;
-                            for row[idx] in root.worlds : Rectangle {
-                                height: 40px; width: 100%;
-                                background: idx == root.selected-world ? Theme.card-sel : (row-ta.has-hover ? Theme.card : transparent);
-                                border-width: 0px;
-                                clip: true;
-                                Text { x: 16px; y: 0px; height: parent.height; width: 170px; text: row.name; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { x: 200px; y: 0px; height: parent.height; width: 140px; text: row.instance; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                Text { x: 348px; y: 0px; height: parent.height; width: 70px; text: row.size-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                Text { x: 426px; y: 0px; height: parent.height; width: 50px; text: row.files-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                Text { x: 486px; y: 0px; height: parent.height; width: 120px; text: row.status-text; color: row.status-color; font-size: 12px; font-weight: 600; vertical-alignment: center; overflow: elide; }
-                                Text { x: 614px; y: 0px; height: parent.height; width: 136px; text: row.modified-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                Text { x: 758px; y: 0px; height: parent.height; width: 136px; text: row.last-backup-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                Text { x: 902px; y: 0px; height: parent.height; width: max(130px, parent.width - 918px); text: row.path-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                row-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-world(idx); } }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---------- VIEW 2: CLOUD ARCHIVES ----------
-            if root.view == 2 : Rectangle {
-                x: 0px; y: 0px; width: parent.width; height: parent.height;
-                background: Theme.bg;
-                VerticalLayout {
-                    padding-left: 24px; padding-right: 24px; padding-top: 16px; padding-bottom: 16px;
-                    spacing: 10px;
-                    HorizontalLayout {
-                        height: 46px;
-                        spacing: 12px;
-                        Text { text: "云端存档"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "直接读取 GitHub 私有仓库；即使本地存档丢失也可恢复"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
-                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                        ActionButton { width: 108px; text: "刷新云端"; enabled: !root.cloud-loading; clicked => { root.refresh-cloud(); } }
-                    }
-                    HorizontalLayout {
-                        vertical-stretch: 1;
-                        spacing: 14px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            background: Theme.panel;
-                            border-radius: 10px;
-                            clip: true;
-                            // header
-                            Rectangle {
-                                x: 0px; y: 0px; width: parent.width; height: 38px; background: Theme.panel;
-                                Text { x: 16px; y: 0px; height: parent.height; width: 190px; text: "存档"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                Text { x: 220px; y: 0px; height: parent.height; width: 170px; text: "实例 / 版本"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                Text { x: 404px; y: 0px; height: parent.height; width: 170px; text: "最近备份"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                Text { x: 586px; y: 0px; height: parent.height; width: 100px; text: "本地状态"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                Text { x: 700px; y: 0px; height: parent.height; width: 100px; text: "快照"; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                Rectangle { y: 37px; width: parent.width; height: 1px; background: Theme.border; }
-                            }
-                            if root.cloud-loading : Text {
-                                y: 64px; width: parent.width; text: "正在从云端读取存档列表..."; color: Theme.muted; font-size: 13px; horizontal-alignment: center;
-                            }
-                            if !root.cloud-loading && root.cloud-worlds.length == 0 : Text {
-                                y: 64px; width: parent.width; text: "云端暂无存档；请检查仓库配置后点击「刷新云端」。"; color: Theme.muted; font-size: 13px; horizontal-alignment: center;
-                            }
-                            if !root.cloud-loading && root.cloud-worlds.length > 0 : ListView {
-                                y: 38px; width: parent.width; height: parent.height - 38px;
-                                for row[idx] in root.cloud-worlds : Rectangle {
-                                    height: 42px; width: 100%;
-                                    background: idx == root.selected-cloud ? Theme.card-sel : (cloud-ta.has-hover ? Theme.card : transparent);
-                                    clip: true;
-                                    Text { x: 16px; y: 0px; height: parent.height; width: 190px; text: row.name; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                    Text { x: 220px; y: 0px; height: parent.height; width: 170px; text: row.instance; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                    Text { x: 404px; y: 0px; height: parent.height; width: 170px; text: row.last-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                    Text { x: 586px; y: 0px; height: parent.height; width: 100px; text: row.local-text; color: row.local-exists ? Theme.accent : Theme.warn; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                    Text { x: 700px; y: 0px; height: parent.height; width: 100px; text: row.commit-text; color: Theme.muted; font-size: 12px; font-family: "Consolas"; vertical-alignment: center; }
-                                    cloud-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-cloud(idx); } }
+                                    Rectangle { height: 1px; background: Theme.border-soft; }
+                                    Text { text: root.detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    Text { text: root.detail-status; color: root.detail-status-color; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                                    Rectangle { height: 4px; background: transparent; }
+                                    ActionButton { text: "立即备份"; primary: true; enabled: root.detail-backup-enabled; clicked => { root.backup-selected(); } }
+                                    ActionButton { text: "查看历史 / 恢复"; clicked => { root.go-history(); } }
+                                    ActionButton { text: "打开本地文件夹"; enabled: root.detail-backup-enabled; clicked => { root.open-folder(); } }
+                                    ActionButton { text: "删除云端存档"; danger: true; enabled: root.detail-delete-enabled; clicked => { root.delete-cloud(); } }
+                                    Rectangle { vertical-stretch: 1; background: transparent; }
+                                    Text { text: "删除云端只移除 GitHub 仓库中的副本，不会删除本地存档。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
                                 }
                             }
                         }
-                        // cloud detail
+                        // log panel
                         Rectangle {
-                            width: 330px;
+                            height: 112px;
                             background: Theme.panel;
-                            border-radius: 10px;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.border-soft;
                             clip: true;
                             VerticalLayout {
-                                padding: 18px;
-                                spacing: 8px;
-                                Text { text: "云端恢复"; color: Theme.text; font-size: 15px; font-weight: 600; }
-                                Text { text: root.cloud-detail-name; color: Theme.text; font-size: 20px; font-weight: 700; overflow: elide; }
+                                padding-left: 16px; padding-right: 16px; padding-top: 9px; padding-bottom: 12px;
+                                spacing: 6px;
+                                Text { text: "同步日志"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
                                 Rectangle {
-                                    height: 24px;
-                                    background: transparent;
-                                    if root.cloud-detail-instance != "" : Rectangle {
-                                        y: 0px; height: 22px; width: ci-label.preferred-width + 18px;
-                                        border-radius: 4px; background: Theme.card;
-                                        ci-label := Text { x: 9px; y: 0px; height: parent.height; text: root.cloud-detail-instance; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
-                                    }
+                                    vertical-stretch: 1;
+                                    background: #07090D;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Theme.border-soft;
+                                    clip: true;
+                                    Text { x: 12px; y: 7px; width: parent.width - 24px; text: root.log-text; color: #8A96AB; font-family: "Consolas"; font-size: 11px; wrap: word-wrap; }
                                 }
-                                Text { text: root.cloud-detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                                Text { text: root.cloud-detail-status; color: root.cloud-detail-status-color; font-size: 12px; font-weight: 600; wrap: word-wrap; }
-                                ActionButton { text: "从云端恢复到本地"; primary: true; enabled: root.cloud-restore-enabled; clicked => { root.restore-cloud(); } }
-                                Text { text: "本地原目录不存在时直接恢复回原位置；若已存在则另存为 _restored_时间 的新目录，绝不覆盖现有存档。"; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                                Rectangle { vertical-stretch: 1; background: transparent; }
                             }
                         }
                     }
                 }
-            }
 
-            // ---------- VIEW 3: HISTORY ----------
-            if root.view == 3 : Rectangle {
-                x: 0px; y: 0px; width: parent.width; height: parent.height;
-                background: Theme.bg;
-                VerticalLayout {
-                    padding-left: 24px; padding-right: 24px; padding-top: 16px; padding-bottom: 16px;
-                    spacing: 10px;
-                    HorizontalLayout {
-                        height: 46px;
-                        spacing: 12px;
-                        Text { text: "历史快照"; color: Theme.text; font-size: 28px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "从云端 Git 历史选择快照恢复到本地"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
-                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                        ActionButton { width: 108px; text: "刷新历史"; enabled: root.history-world-index >= 0 && !root.history-loading; clicked => { root.refresh-history(); } }
-                    }
-                    HorizontalLayout {
-                        vertical-stretch: 1;
-                        spacing: 14px;
-                        // world selector column
-                        Rectangle {
-                            width: 250px;
-                            background: Theme.panel;
-                            border-radius: 10px;
-                            clip: true;
-                            VerticalLayout {
-                                padding: 12px;
-                                spacing: 8px;
-                                Text { text: "选择本地存档"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                                if root.worlds.length == 0 : Text { text: "没有本地存档"; color: Theme.muted; font-size: 12px; }
-                                if root.worlds.length > 0 : ListView {
-                                    vertical-stretch: 1;
-                                    for row[idx] in root.worlds : Rectangle {
-                                        height: 40px; width: 100%; border-radius: 6px;
-                                        background: idx == root.history-world-index ? Theme.card-sel : (hw-ta.has-hover ? Theme.card : transparent);
-                                        clip: true;
-                                        Text { x: 10px; y: 0px; height: parent.height; width: parent.width - 20px; text: row.name; color: idx == root.history-world-index ? Theme.text : Theme.muted; font-size: 13px; font-weight: idx == root.history-world-index ? 600 : 400; vertical-alignment: center; overflow: elide; }
-                                        hw-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-history-world(idx); } }
-                                    }
-                                }
-                            }
+                // ---------- VIEW 1: LOCAL ARCHIVES ----------
+                if root.view == 1 : Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                    background: Theme.bg;
+                    VerticalLayout {
+                        padding-left: 30px; padding-right: 30px; padding-top: 24px; padding-bottom: 20px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 12px;
+                            Text { text: "本地存档"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "扫描游戏根目录中的全部存档"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            ActionButton { width: 78px; text: "刷新"; clicked => { root.refresh-worlds(); } }
+                            ActionButton { width: 112px; text: "备份选中"; primary: true; enabled: root.selected-world >= 0; clicked => { root.backup-selected(); } }
                         }
-                        // snapshots list
                         Rectangle {
-                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
                             background: Theme.panel;
-                            border-radius: 10px;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.border-soft;
                             clip: true;
-                            VerticalLayout {
-                                padding: 12px;
-                                spacing: 8px;
-                                Text { text: "快照列表（最新在前）"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                                if root.history-loading : Text { text: "正在从云端读取历史快照..."; color: Theme.muted; font-size: 13px; }
-                                if !root.history-loading && root.history-rows.length == 0 : Text { text: "暂无云端快照"; color: Theme.muted; font-size: 13px; }
-                                if !root.history-loading && root.history-rows.length > 0 : ListView {
-                                    vertical-stretch: 1;
-                                    for row[idx] in root.history-rows : Rectangle {
-                                        height: 46px; width: 100%; border-radius: 6px;
-                                        background: idx == root.selected-history ? Theme.card-sel : (hs-ta.has-hover ? Theme.card : transparent);
-                                        clip: true;
-                                        Text { x: 10px; y: 6px; width: parent.width - 20px; text: row.sha + "   " + row.date; color: idx == root.selected-history ? Theme.accent : Theme.muted; font-family: "Consolas"; font-size: 11px; overflow: elide; }
-                                        Text { x: 10px; y: 24px; width: parent.width - 20px; text: row.message; color: Theme.text; font-size: 12px; overflow: elide; }
-                                        hs-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-history(idx); } }
-                                    }
-                                }
+                            // table header
+                            Rectangle {
+                                x: 0px; y: 0px; width: parent.width; height: 38px; background: transparent;
+                                Text { x: 18px; y: 0px; height: parent.height; width: 170px; text: "存档"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 202px; y: 0px; height: parent.height; width: 140px; text: "实例 / 版本"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 350px; y: 0px; height: parent.height; width: 70px; text: "大小"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 428px; y: 0px; height: parent.height; width: 50px; text: "文件"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 488px; y: 0px; height: parent.height; width: 120px; text: "状态"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 616px; y: 0px; height: parent.height; width: 136px; text: "修改时间"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 760px; y: 0px; height: parent.height; width: 136px; text: "备份时间"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Text { x: 904px; y: 0px; height: parent.height; width: max(130px, parent.width - 922px); text: "本地路径"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                Rectangle { y: 37px; width: parent.width; height: 1px; background: Theme.border-soft; }
                             }
-                        }
-                        // restore options
-                        Rectangle {
-                            width: 280px;
-                            background: Theme.panel;
-                            border-radius: 10px;
-                            clip: true;
-                            VerticalLayout {
-                                padding: 18px;
-                                spacing: 10px;
-                                Text { text: "恢复选项"; color: Theme.text; font-size: 15px; font-weight: 600; }
-                                Text { text: root.history-detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                                Text { text: root.history-detail-status; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                                ActionButton { text: "恢复到新目录"; primary: true; enabled: root.history-restore-enabled; clicked => { root.restore-history-copy(); } }
-                                ActionButton { text: "替换现有存档"; enabled: root.history-restore-enabled; clicked => { root.restore-history-replace(); } }
-                                Text { text: "恢复到新目录不会覆盖当前存档；替换现有存档会先把原存档自动备份到同级目录。"; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                                Rectangle { vertical-stretch: 1; background: transparent; }
+                            if root.worlds.length == 0 : Rectangle {
+                                y: 38px; width: parent.width; height: parent.height - 38px; background: transparent;
+                                Text { x: 0px; y: 80px; width: parent.width; text: root.worlds-loading ? "正在扫描存档..." : "未发现本地存档，可到「云端存档」从云端恢复。"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+                            }
+                            if root.worlds.length > 0 : ListView {
+                                y: 38px; width: parent.width; height: parent.height - 38px;
+                                for row[idx] in root.worlds : Rectangle {
+                                    height: 42px; width: 100%;
+                                    background: idx == root.selected-world ? Theme.card-sel : (row-ta.has-hover ? Theme.card : transparent);
+                                    border-width: 0px;
+                                    clip: true;
+                                    Text { x: 18px; y: 0px; height: parent.height; width: 170px; text: row.name; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                    Text { x: 202px; y: 0px; height: parent.height; width: 140px; text: row.instance; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                    Text { x: 350px; y: 0px; height: parent.height; width: 70px; text: row.size-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    Text { x: 428px; y: 0px; height: parent.height; width: 50px; text: row.files-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    Text { x: 488px; y: 0px; height: parent.height; width: 120px; text: row.status-text; color: row.status-color; font-size: 12px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                    Text { x: 616px; y: 0px; height: parent.height; width: 136px; text: row.modified-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                    Text { x: 760px; y: 0px; height: parent.height; width: 136px; text: row.last-backup-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                    Text { x: 904px; y: 0px; height: parent.height; width: max(130px, parent.width - 922px); text: row.path-text; color: Theme.sublte; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                    row-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-world(idx); } }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // ---------- VIEW 4: SETTINGS ----------
-            if root.view == 4 : Rectangle {
-                x: 0px; y: 0px; width: parent.width; height: parent.height;
-                background: Theme.bg;
-                VerticalLayout {
-                    padding-left: 24px; padding-right: 24px; padding-top: 16px; padding-bottom: 16px;
-                    spacing: 10px;
-                    Text { text: "设置"; color: Theme.text; font-size: 28px; font-weight: 700; }
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: Theme.panel;
-                        border-radius: 10px;
-                        clip: true;
-                        VerticalLayout {
-                            padding: 22px;
-                            spacing: 8px;
-                            Text { text: "GitHub 仓库（owner/repo，或本地 bare 仓库路径）"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                            InputBox { text <=> root.set-repo; placeholder: "例如 XJungit/mc-world-vault"; }
-                            Text { text: "分支"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                            InputBox { text <=> root.set-branch; placeholder: "main"; }
-                            Text { text: "Fine-grained PAT（留空保持现有 Token；仅授予该私有仓库 Contents 读写）"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                            InputBox { text <=> root.set-token; placeholder: "留空保持现有 Token"; password: true; }
-                            Text { text: "游戏根目录（可在下方输入路径后点击「添加」，或使用「浏览添加目录」）"; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                            HorizontalLayout {
-                                height: 36px; spacing: 8px;
-                                InputBox { horizontal-stretch: 1; text <=> root.set-new-root; placeholder: "例如 D:\\GAME\\MC\\.minecraft"; }
-                                ActionButton { width: 72px; text: "添加"; clicked => { root.add-root(); } }
-                                ActionButton { width: 132px; text: "浏览添加目录..."; clicked => { root.browse-root(); } }
-                            }
-                            if root.set-roots.length == 0 : Text { text: "尚未添加根目录：将自动发现常见位置（如 %APPDATA%\\.minecraft）"; color: Theme.muted; font-size: 11px; }
-                            if root.set-roots.length > 0 : Rectangle {
-                                height: min(96px, root.set-roots.length * 32px);
-                                background: Theme.bg;
-                                border-radius: 6px;
+                // ---------- VIEW 2: CLOUD ARCHIVES ----------
+                if root.view == 2 : Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                    background: Theme.bg;
+                    VerticalLayout {
+                        padding-left: 30px; padding-right: 30px; padding-top: 24px; padding-bottom: 20px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 12px;
+                            Text { text: "云端存档"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "直接读取 GitHub 私有仓库；即使本地存档丢失也可恢复"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            ActionButton { width: 108px; text: "刷新云端"; enabled: !root.cloud-loading; clicked => { root.refresh-cloud(); } }
+                        }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 16px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
                                 clip: true;
-                                ListView {
-                                    width: 100%; height: 100%;
-                                    for path-item[idx] in root.set-roots : Rectangle {
-                                        height: 32px; width: 100%;
-                                        Text { x: 10px; y: 0px; height: parent.height; width: parent.width - 86px; text: path-item; color: Theme.text; font-size: 12px; vertical-alignment: center; overflow: elide; }
-                                        ActionButton { x: parent.width - 74px; y: 4px; width: 64px; height: 24px; text: "移除"; clicked => { root.remove-root(idx); } }
+                                // header
+                                Rectangle {
+                                    x: 0px; y: 0px; width: parent.width; height: 38px; background: transparent;
+                                    Text { x: 18px; y: 0px; height: parent.height; width: 190px; text: "存档"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Text { x: 222px; y: 0px; height: parent.height; width: 170px; text: "实例 / 版本"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Text { x: 406px; y: 0px; height: parent.height; width: 170px; text: "最近备份"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Text { x: 588px; y: 0px; height: parent.height; width: 100px; text: "本地状态"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Text { x: 702px; y: 0px; height: parent.height; width: 100px; text: "快照"; color: Theme.sublte; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Rectangle { y: 37px; width: parent.width; height: 1px; background: Theme.border-soft; }
+                                }
+                                if root.cloud-loading : Text {
+                                    y: 64px; width: parent.width; text: "正在从云端读取存档列表..."; color: Theme.muted; font-size: 13px; horizontal-alignment: center;
+                                }
+                                if !root.cloud-loading && root.cloud-worlds.length == 0 : Text {
+                                    y: 64px; width: parent.width; text: "云端暂无存档；请检查仓库配置后点击「刷新云端」。"; color: Theme.muted; font-size: 13px; horizontal-alignment: center;
+                                }
+                                if !root.cloud-loading && root.cloud-worlds.length > 0 : ListView {
+                                    y: 38px; width: parent.width; height: parent.height - 38px;
+                                    for row[idx] in root.cloud-worlds : Rectangle {
+                                        height: 42px; width: 100%;
+                                        background: idx == root.selected-cloud ? Theme.card-sel : (cloud-ta.has-hover ? Theme.card : transparent);
+                                        clip: true;
+                                        Text { x: 18px; y: 0px; height: parent.height; width: 190px; text: row.name; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                        Text { x: 222px; y: 0px; height: parent.height; width: 170px; text: row.instance; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                        Text { x: 406px; y: 0px; height: parent.height; width: 170px; text: row.last-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                        Text { x: 588px; y: 0px; height: parent.height; width: 100px; text: row.local-text; color: row.local-exists ? Theme.accent : Theme.warn; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                        Text { x: 702px; y: 0px; height: parent.height; width: 100px; text: row.commit-text; color: Theme.muted; font-size: 12px; font-family: "Consolas"; vertical-alignment: center; }
+                                        cloud-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-cloud(idx); } }
                                     }
                                 }
                             }
-                            HorizontalLayout {
-                                height: 28px; spacing: 14px; alignment: start;
-                                CheckRow { checked <=> root.set-auto-enabled; text: "启用自动备份"; toggled => { root.set-auto-enabled = !root.set-auto-enabled; } }
-                                Text { text: "每隔"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                                InputBox { width: 78px; box-height: 28px; text <=> root.set-auto-interval; }
-                                Text { text: "分钟检查一次（1–1440）；仅更新已备份过的存档，游戏运行或无变化时跳过"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                            // cloud detail
+                            Rectangle {
+                                width: 318px;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 8px;
+                                    Text { text: "云端恢复"; color: Theme.accent; font-size: 10.5px; font-weight: 600; }
+                                    Text { text: root.cloud-detail-name; color: Theme.text; font-size: 19px; font-weight: 600; overflow: elide; }
+                                    Rectangle {
+                                        height: 22px;
+                                        background: transparent;
+                                        if root.cloud-detail-instance != "" : Rectangle {
+                                            y: 0px; height: 22px; width: ci-label.preferred-width + 18px;
+                                            border-radius: 6px; background: #FFFFFF0D;
+                                            ci-label := Text { x: 9px; y: 0px; height: parent.height; text: root.cloud-detail-instance; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.border-soft; }
+                                    Text { text: root.cloud-detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    Text { text: root.cloud-detail-status; color: root.cloud-detail-status-color; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                                    Rectangle { height: 4px; background: transparent; }
+                                    ActionButton { text: "从云端恢复到本地"; primary: true; enabled: root.cloud-restore-enabled; clicked => { root.restore-cloud(); } }
+                                    Text { text: "本地原目录不存在时直接恢复回原位置；若已存在则另存为 _restored_时间 的新目录，绝不覆盖现有存档。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; background: transparent; }
+                                }
                             }
-                            CheckRow { checked <=> root.set-close-to-tray; text: "关闭窗口时隐藏到托盘（后台继续自动备份；右键托盘图标可退出）"; toggled => { root.set-close-to-tray = !root.set-close-to-tray; } }
-                            HorizontalLayout {
-                                height: 30px; spacing: 8px; alignment: start;
-                                Text { text: root.repo-size-text; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                Rectangle { width: 8px; background: transparent; }
-                                Text { text: "保留最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                InputBox { width: 70px; box-height: 28px; text <=> root.set-history-keep; }
-                                Text { text: "个快照"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                ActionButton { width: 112px; height: 28px; text: "清理旧历史"; clicked => { root.prune-history(); } }
+                        }
+                    }
+                }
+
+                // ---------- VIEW 3: HISTORY ----------
+                if root.view == 3 : Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                    background: Theme.bg;
+                    VerticalLayout {
+                        padding-left: 30px; padding-right: 30px; padding-top: 24px; padding-bottom: 20px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 12px;
+                            Text { text: "历史快照"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "从云端 Git 历史选择快照恢复到本地"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            ActionButton { width: 108px; text: "刷新历史"; enabled: root.history-world-index >= 0 && !root.history-loading; clicked => { root.refresh-history(); } }
+                        }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 16px;
+                            // world selector column
+                            Rectangle {
+                                width: 232px;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    Text { text: "选择本地存档"; color: Theme.sublte; font-size: 11px; font-weight: 600; }
+                                    if root.worlds.length == 0 : Text { text: "没有本地存档"; color: Theme.muted; font-size: 12px; }
+                                    if root.worlds.length > 0 : ListView {
+                                        vertical-stretch: 1;
+                                        for row[idx] in root.worlds : Rectangle {
+                                            height: 38px; width: 100%; border-radius: 8px;
+                                            background: idx == root.history-world-index ? Theme.card-sel : (hw-ta.has-hover ? Theme.card : transparent);
+                                            clip: true;
+                                            Text { x: 10px; y: 0px; height: parent.height; width: parent.width - 20px; text: row.name; color: idx == root.history-world-index ? Theme.text : Theme.muted; font-size: 13px; font-weight: idx == root.history-world-index ? 600 : 400; vertical-alignment: center; overflow: elide; }
+                                            hw-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-history-world(idx); } }
+                                        }
+                                    }
+                                }
                             }
-                            Text { text: "清理旧历史会重写 Git 历史并强制推送，仅保留最新快照内容；其他设备下次同步可能提示冲突。"; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                            Text { text: root.set-token-status; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                            Rectangle { height: 4px; background: transparent; }
-                            HorizontalLayout {
-                                spacing: 10px; alignment: start;
-                                ActionButton { width: 116px; text: "保存设置"; primary: true; clicked => { root.save-settings(); } }
-                                ActionButton { width: 108px; text: "测试连接"; clicked => { root.test-connection(); } }
+                            // snapshots list
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    Text { text: "快照列表（最新在前）"; color: Theme.sublte; font-size: 11px; font-weight: 600; }
+                                    if root.history-loading : Text { text: "正在从云端读取历史快照..."; color: Theme.muted; font-size: 13px; }
+                                    if !root.history-loading && root.history-rows.length == 0 : Text { text: "暂无云端快照"; color: Theme.muted; font-size: 13px; }
+                                    if !root.history-loading && root.history-rows.length > 0 : ListView {
+                                        vertical-stretch: 1;
+                                        for row[idx] in root.history-rows : Rectangle {
+                                            height: 46px; width: 100%; border-radius: 8px;
+                                            background: idx == root.selected-history ? Theme.card-sel : (hs-ta.has-hover ? Theme.card : transparent);
+                                            clip: true;
+                                            Text { x: 12px; y: 5px; width: parent.width - 24px; text: row.sha + "   " + row.date; color: idx == root.selected-history ? Theme.accent : Theme.muted; font-family: "Consolas"; font-size: 11px; overflow: elide; }
+                                            Text { x: 12px; y: 23px; width: parent.width - 24px; text: row.message; color: Theme.text; font-size: 12px; overflow: elide; }
+                                            hs-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-history(idx); } }
+                                        }
+                                    }
+                                }
                             }
-                            Rectangle { vertical-stretch: 1; background: transparent; }
+                            // restore options
+                            Rectangle {
+                                width: 272px;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 10px;
+                                    Text { text: "恢复选项"; color: Theme.text-2; font-size: 13px; font-weight: 600; }
+                                    Rectangle { height: 1px; background: Theme.border-soft; }
+                                    Text { text: root.history-detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    Text { text: root.history-detail-status; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    Rectangle { height: 4px; background: transparent; }
+                                    ActionButton { text: "恢复到新目录"; primary: true; enabled: root.history-restore-enabled; clicked => { root.restore-history-copy(); } }
+                                    ActionButton { text: "替换现有存档"; enabled: root.history-restore-enabled; clicked => { root.restore-history-replace(); } }
+                                    Text { text: "恢复到新目录不会覆盖当前存档；替换现有存档会先把原存档自动备份到同级目录。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; background: transparent; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- VIEW 4: SETTINGS ----------
+                if root.view == 4 : Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                    background: Theme.bg;
+                    VerticalLayout {
+                        padding-left: 30px; padding-right: 30px; padding-top: 24px; padding-bottom: 20px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            height: 42px;
+                            spacing: 12px;
+                            Text { text: "设置"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                            Text { text: "GitHub 仓库、Token 与自动备份"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                        }
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 16px;
+                            // repo and token card
+                            Rectangle {
+                                width: (parent.width - 76px) / 2;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 9px;
+                                    Text { text: "GITHUB 仓库与凭据"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
+                                    Text { text: "GitHub 仓库（owner/repo，或本地 bare 仓库路径）"; color: Theme.muted; font-size: 12px; }
+                                    InputBox { text <=> root.set-repo; placeholder: "例如 XJungit/mc-world-vault"; }
+                                    Text { text: "分支"; color: Theme.muted; font-size: 12px; }
+                                    InputBox { text <=> root.set-branch; placeholder: "main"; }
+                                    Text { text: "Fine-grained PAT（留空保持现有 Token；仅授予该私有仓库 Contents 读写）"; color: Theme.muted; font-size: 12px; }
+                                    InputBox { text <=> root.set-token; placeholder: "留空保持现有 Token"; password: true; }
+                                    Text { text: root.set-token-status; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; background: transparent; }
+                                    Rectangle { height: 1px; background: Theme.border-soft; }
+                                    HorizontalLayout {
+                                        spacing: 10px; alignment: start;
+                                        ActionButton { width: 124px; text: "保存设置"; primary: true; clicked => { root.save-settings(); } }
+                                        ActionButton { width: 108px; text: "测试连接"; clicked => { root.test-connection(); } }
+                                    }
+                                }
+                            }
+                            // roots, backup and maintenance card
+                            Rectangle {
+                                width: (parent.width - 76px) / 2;
+                                background: Theme.panel;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border-soft;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 9px;
+                                    Text { text: "游戏根目录"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
+                                    Text { text: "游戏根目录（可在下方输入路径后点击「添加」，或使用「浏览添加目录」）"; color: Theme.muted; font-size: 12px; }
+                                    HorizontalLayout {
+                                        height: 38px; spacing: 8px;
+                                        InputBox { horizontal-stretch: 1; text <=> root.set-new-root; placeholder: "例如 D:\\GAME\\MC\\.minecraft"; }
+                                        ActionButton { width: 72px; height: 38px; text: "添加"; clicked => { root.add-root(); } }
+                                        ActionButton { width: 132px; height: 38px; text: "浏览添加目录..."; clicked => { root.browse-root(); } }
+                                    }
+                                    if root.set-roots.length == 0 : Text { text: "尚未添加根目录：将自动发现常见位置（如 %APPDATA%\\.minecraft）"; color: Theme.sublte; font-size: 11px; }
+                                    if root.set-roots.length > 0 : Rectangle {
+                                        height: min(96px, root.set-roots.length * 32px);
+                                        background: #0C0F15;
+                                        border-radius: 9px;
+                                        border-width: 1px;
+                                        border-color: Theme.border-soft;
+                                        clip: true;
+                                        ListView {
+                                            width: 100%; height: 100%;
+                                            for path-item[idx] in root.set-roots : Rectangle {
+                                                height: 32px; width: 100%;
+                                                Text { x: 12px; y: 0px; height: parent.height; width: parent.width - 90px; text: path-item; color: Theme.text-2; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                                ActionButton { x: parent.width - 76px; y: 4px; width: 64px; height: 24px; text: "移除"; clicked => { root.remove-root(idx); } }
+                                            }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.border-soft; }
+                                    Text { text: "自动备份与托盘"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        height: 28px; spacing: 10px; alignment: start;
+                                        CheckRow { checked <=> root.set-auto-enabled; text: "启用自动备份"; toggled => { root.set-auto-enabled = !root.set-auto-enabled; } }
+                                        Rectangle { width: 6px; background: transparent; }
+                                        Text { text: "每隔"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        InputBox { width: 64px; box-height: 28px; text <=> root.set-auto-interval; }
+                                        Text { text: "分钟检查一次（1–1440）"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    }
+                                    Text { text: "仅更新已备份过的存档；检测到 Minecraft 运行或文件无变化时自动跳过。"; color: Theme.sublte; font-size: 11px; }
+                                    CheckRow { checked <=> root.set-close-to-tray; text: "关闭窗口时隐藏到托盘（后台继续自动备份；右键托盘图标可退出）"; toggled => { root.set-close-to-tray = !root.set-close-to-tray; } }
+                                    Rectangle { height: 1px; background: Theme.border-soft; }
+                                    Text { text: "仓库维护"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        height: 32px; spacing: 8px; alignment: start;
+                                        Text { text: root.repo-size-text; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+                                        Rectangle { width: 8px; background: transparent; }
+                                        Text { text: "保留最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        InputBox { width: 64px; box-height: 30px; text <=> root.set-history-keep; }
+                                        Text { text: "个快照"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        ActionButton { width: 112px; height: 30px; text: "清理旧历史"; clicked => { root.prune-history(); } }
+                                    }
+                                    Text { text: "清理旧历史会重写 Git 历史并强制推送，仅保留最新快照内容；其他设备下次同步可能提示冲突。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; background: transparent; }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // ================= STATUS BAR =================
-        Rectangle {
-            height: 28px;
-            background: Theme.panel;
-            clip: true;
-            Text {
-                x: 18px; y: 0px; height: parent.height; width: parent.width - 320px;
-                text: root.status-left; color: Theme.muted; font-size: 11px; vertical-alignment: center; overflow: elide;
-            }
-            Text {
-                x: parent.width - 300px; y: 0px; height: parent.height; width: 282px;
-                text: root.game-status-text; color: root.game-status-color; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+            // ================= STATUS BAR =================
+            Rectangle {
+                x: 0px;
+                y: parent.height - 30px;
+                width: parent.width;
+                height: 30px;
+                background: Theme.sidebar;
+                clip: true;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.border-soft; }
+                Text {
+                    x: 24px; y: 0px; height: parent.height; width: parent.width - 340px;
+                    text: root.status-left; color: Theme.sublte; font-size: 11px; vertical-alignment: center; overflow: elide;
+                }
+                Text {
+                    x: parent.width - 322px; y: 0px; height: parent.height; width: 300px;
+                    text: root.game-status-text; color: root.game-status-color; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+                }
             }
         }
     }
@@ -828,28 +977,29 @@ export component AppWindow inherits Window {
     // ================= DIALOG OVERLAY =================
     if root.dialog-visible : Rectangle {
         x: 0px; y: 0px; width: root.width; height: root.height;
-        background: #0A0E1ACC;
+        background: #05070ACC;
         dialog-card := Rectangle {
             x: (parent.width - self.width) / 2;
             y: max(80px, (parent.height - self.height) / 2);
             width: min(620px, parent.width - 80px);
             height: root.dialog-show-input ? 430px : 310px;
-            border-radius: 12px;
-            background: Theme.panel;
+            border-radius: 16px;
+            background: Theme.panel-2;
             border-width: 1px;
             border-color: Theme.border;
             clip: true;
             VerticalLayout {
-                x: 22px; y: 20px; width: parent.width - 44px;
+                x: 24px; y: 22px; width: parent.width - 48px;
                 spacing: 10px;
-                Text { height: 32px; text: root.dialog-title; color: Theme.text; font-size: 18px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                Text { height: root.dialog-show-input ? 190px : 150px; text: root.dialog-message; color: Theme.text; font-size: 13px; wrap: word-wrap; overflow: clip; }
+                Text { height: 32px; text: root.dialog-title; color: Theme.text; font-size: 18px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                Rectangle { height: 1px; background: Theme.border-soft; }
+                Text { height: root.dialog-show-input ? 190px : 150px; text: root.dialog-message; color: Theme.text-2; font-size: 13px; wrap: word-wrap; overflow: clip; }
                 if root.dialog-show-input : InputBox { text <=> root.dialog-input; placeholder: "请输入存档名称以确认"; }
                 if root.dialog-error != "" : Text { height: 20px; text: root.dialog-error; color: Theme.danger; font-size: 12px; overflow: elide; }
                 HorizontalLayout {
                     height: 36px; spacing: 10px; alignment: end;
                     if root.dialog-show-cancel : ActionButton { width: 92px; text: root.dialog-cancel-text; clicked => { root.dialog-cancel(); } }
-                    ActionButton { width: 104px; text: root.dialog-confirm-text; primary: root.dialog-action != "delete_cloud_final"; danger: root.dialog-action == "delete_cloud_final"; clicked => { root.dialog-confirm(); } }
+                    ActionButton { width: 108px; text: root.dialog-confirm-text; primary: root.dialog-action != "delete_cloud_final"; danger: root.dialog-action == "delete_cloud_final"; clicked => { root.dialog-confirm(); } }
                 }
             }
         }

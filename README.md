@@ -2,7 +2,7 @@
 
 Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工具。目前支持 Minecraft Java 世界（包括 PCL2 / HMCL 版本隔离、Prism 实例和官方启动器布局），核心与数据模型面向后续扩展更多游戏存档。
 
-当前版本：**0.5.0**（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时）。本版完成七项优化：增量复制/跳过未变化存档、单实例保护、历史快照清理与仓库瘦身、后台扫描、基于内容哈希的指纹、扩展测试与 CI 发布自动化、发布体积调优。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
+当前版本：**0.5.1**（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时）。0.5.0 完成七项优化：增量复制/跳过未变化存档、单实例保护、历史快照清理与仓库瘦身、后台扫描、基于内容哈希的指纹、扩展测试与 CI 发布自动化、发布体积调优；0.5.1 重绘应用图标并重做界面：左侧边栏导航、近黑中性色表面、克制的青绿强调、近白主按钮与两栏设置页。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
 
 ## 特性
 
@@ -24,18 +24,19 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 - 存档图标：优先显示存档目录自带的 `icon.png`（缺失或损坏时回退内置草方块图标）；切换到不同存档时右侧详情图标同步切换。
 - 时间信息：概览卡片、右侧详情和「本地存档」列表显示存档修改时间（取存档目录内非忽略文件的最新修改时间）与最近备份时间（未备份显示「从未备份」）。
 - 深色桌面界面（Slint 1.19，软件渲染 + winit）、Per-Monitor DPI 支持、后台线程执行所有 Git/网络操作。
+- **界面重设计（0.5.1）**：左侧边栏导航 + 品牌区；近黑中性色表面（`#0A0C11`–`#1C212B`）靠明度差与发丝描边（白色约 5–8%）分层；主要按钮为近白（`#EDF1F6`）配深字，青绿（`#2BE7C7`）仅用于选中指示、链接与状态点睛；统一圆角、留白与字号层级；设置页两栏布局；重绘应用图标（近黑圆角底 + 三层渐亮快照条与柔光）。
 
 ## 安装与构建
 
 ### 运行成品
 
-- 安装包：`dist/installer/Ludus-Setup-0.5.0.exe`（Inno Setup，向导可选安装目录，自带卸载器，约 5.58 MB）。
+- 安装包：`dist/installer/Ludus-Setup-0.5.1.exe`（Inno Setup，向导可选安装目录，自带卸载器，约 5.71 MB）。
 - 默认安装目录：`D:\Software\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
 - 绿色版：`dist/Ludus-Rust/Ludus.exe`。
 - 用户端无需安装 Python 或 Rust 运行时；备份功能需要系统 `git.exe`（Git for Windows）。
-- 程序为单文件 `Ludus.exe`（约 8.49 MB）。
+- 程序为单文件 `Ludus.exe`（0.5.1 约 8.59 MB；0.5.0 为 8.49 MB）。
 
-### 从源码运行 / 重新构建（Rust 0.5.0）
+### 从源码运行 / 重新构建（Rust 0.5.1）
 
 要求：Windows 10/11 x64、Rust 1.85+（本机验证 rustc/cargo 1.101.0，MSVC 工具链）、Git 2.56+。构建安装包另需 Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）。
 
@@ -45,10 +46,10 @@ cargo clippy --all-targets -- -D warnings
 cargo test --test rust_core          # 隔离临时 LUDUS_HOME / 本地 bare remote
 cargo run --release                  # 从源码启动 GUI
 cargo build --release                # 生成 target\release\Ludus.exe
-pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.5.0.exe
+pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.5.1.exe
 ```
 
-依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.5.0 版本资源由 `build.rs` 写入。发布配置使用 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"` 与 strip。
+依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.5.1 版本资源由 `build.rs` 写入。发布配置使用 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"` 与 strip。
 
 ### CI 与发布自动化
 
@@ -59,7 +60,7 @@ pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\instal
 - `cargo test --test rust_core`
 - 安装 Inno Setup 并执行 `build-rust.ps1`，上传 `dist/installer/Ludus-Setup-*.exe` 为构建产物
 
-推送形如 `v0.5.0` 的 tag 时，还会使用 `GITHUB_TOKEN` 自动创建 GitHub Release 并附上安装包。
+推送形如 `v0.5.1` 的 tag 时，还会使用 `GITHUB_TOKEN` 自动创建 GitHub Release 并附上安装包。
 
 ### Python 0.3.1 基线（保留）
 
@@ -93,7 +94,7 @@ python -m ludus.main list            # 命令行列出存档
 ## 测试
 
 ```powershell
-cargo test --test rust_core            # Rust 0.5.0 核心：兼容性/备份/恢复/冲突/删除云端/DPAPI/自动备份
+cargo test --test rust_core            # Rust 0.5.1 核心：兼容性/备份/恢复/冲突/删除云端/DPAPI/自动备份
 python tests/e2e.py                    # Python 0.3.1 端到端（隔离临时 HOME 与本地 bare remote）
 python tests/test_queue.py             # 快速连续删除两个云端存档：必须全部完成
 python tests/test_auto_backup.py       # 自动备份变化检测、跳过规则、删除后不回传、托盘恢复
@@ -121,6 +122,8 @@ python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列
 | **0.5.0 采用（`opt-level="z"` + fat LTO）** | **8.49 MB** | **79 ms** | **33.66 MB** | **14.15 MB** |
 
 采用 `z` + fat LTO 后：exe 体积较 0.4.2 缩小 28.3%，安装包从 6.48 MB 降到 5.58 MB（-13.9%），启动与内存没有退化。
+
+0.5.1 加入重设计的 Slint 界面与多尺寸新图标后：exe 为 8.59 MB，安装包为 5.71 MB（仍较 0.4.2 小约 27% 与 12%）。
 
 ### Python 0.3.1 vs Rust 0.4.0（历史基线）
 

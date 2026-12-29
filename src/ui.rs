@@ -109,16 +109,16 @@ fn post_done(done: DoneMsg) {
 }
 
 fn accent_color() -> slint::Color {
-    slint::Color::from_rgb_u8(0x25, 0xE3, 0xC2)
+    slint::Color::from_rgb_u8(0x2B, 0xE7, 0xC7)
 }
 fn warn_color() -> slint::Color {
-    slint::Color::from_rgb_u8(0xFF, 0xC8, 0x57)
+    slint::Color::from_rgb_u8(0xE5, 0xB4, 0x5E)
 }
 fn muted_color() -> slint::Color {
-    slint::Color::from_rgb_u8(0x8B, 0x95, 0xBA)
+    slint::Color::from_rgb_u8(0x88, 0x92, 0xA3)
 }
 fn danger_color() -> slint::Color {
-    slint::Color::from_rgb_u8(0xFF, 0x4D, 0x7D)
+    slint::Color::from_rgb_u8(0xFF, 0x5D, 0x7D)
 }
 
 fn short_sha(value: &str) -> String {

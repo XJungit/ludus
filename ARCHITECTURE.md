@@ -37,8 +37,8 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 | `src/sync.rs` | 备份（跳过未变化存档、增量复制、manifest 合并、冲突保护）、历史、云端存档枚举、恢复（新目录/替换前备份）、删除云端副本、`prune_history` 历史重写 |
 | `src/service.rs` | 与 Python `AppService` 对齐的门面：设置、列表、`scan_worlds`、`migrate_fingerprints`、`auto_backup_candidates_from_scans`、`repo_size`、`prune_history`、云端列表、备份/历史/恢复/删除/连接测试 |
 | `src/ui.rs` | Slint 绑定、Runtime、单 worker 串行队列、日志、对话框状态、后台扫描任务合并、自动备份定时器（UI 线程轻量检查 + worker 扫描/迁移/备份）、游戏状态定时器、托盘与关闭到托盘 |
-| `ui/app.slint` | 深色主题（与 Python 调色板一致）、存档库/本地存档/云端存档/历史快照/设置五页、模态对话框、`SystemTrayIcon`、加载提示与仓库大小/保留数量/清理旧历史维护区 |
-| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.5.0 版本信息 |
+| `ui/app.slint` | 0.5.1 中性暗色主题（近黑表面 + 发丝描边 + 单一青绿强调、近白主按钮）、左侧边栏导航（品牌、5 个页面、仓库盒、隐藏到托盘）、存档库/本地存档/云端存档/历史快照/设置五页、两栏设置、模态对话框、`SystemTrayIcon`、加载提示与仓库大小/保留数量/清理旧历史维护区 |
+| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.5.1 版本信息 |
 
 ## 3. 数据与状态
 
@@ -100,15 +100,20 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - `TrayIcon`（Slint `SystemTrayIcon`）菜单：打开 Ludus / 立即备份 / 退出；左键恢复窗口。
 - 关闭窗口时若 `close_to_tray=true` 则隐藏窗口并保持进程/定时器运行；否则退出事件循环。
 
-## 5. UI 性能与资源
+## 5. UI 设计与性能
 
-- 0.5.0 单 exe 约 8.49 MB（`opt-level="z"` + fat LTO + strip），无 Python/Tcl 运行时；Slint 软件渲染 + winit，空闲时无忙轮询。
+- 0.5.1 视觉语言参考当前口碑较好的产品级暗色界面（Linear / Vercel / Raycast 一类）：近黑但非纯黑的中性色表面靠明度差分层、优先去边框而用发丝描边（白色约 5–8%）、排版层级（字号/字重/留白）多于盒子与线条、单一青绿强调色只作点睛、主按钮用近白；设置页拆为「GitHub 仓库与凭据」和「游戏根目录 / 自动备份 / 维护」两栏。
+- 应用图标在 `make_icon.py` 中用 Pillow 生成（近黑圆角底 + 三层渐亮青绿快照条 + 柔光与发丝边），输出 `assets/app.ico`（16–256 多尺寸）与 `assets/app.png`，`build.rs` 在构建时嵌入 exe 资源，托盘与窗口图标共用。
+
+## 6. UI 性能与资源
+
+- 0.5.x 单 exe 约 8.5 MB（`opt-level="z"` + fat LTO + strip），无 Python/Tcl 运行时；Slint 软件渲染 + winit，空闲时无忙轮询。
 - 存档扫描与统计在后台 worker 线程执行，UI 线程不做阻塞 IO；自动备份的候选计算也移到 worker。
 - 列表使用 Slint `ListView`，存档行模型仅在数据变化时重建。
 - 托盘常驻由系统托盘消息驱动；自动备份与游戏状态检测使用定时器（8 秒游戏状态探测，隐藏到托盘时保留自动备份定时器）。
-- 本机同条件 4 次启动中位：0.4.2 为 109 ms / 34.22 MB 工作集，0.5.0 为 79 ms / 33.66 MB 工作集（私有约 14.15 MB）。
+- 本机同条件 4 次启动中位：0.4.2 为 109 ms / 34.22 MB 工作集，0.5.0 为 79 ms / 33.66 MB 工作集（私有约 14.15 MB）；0.5.1 只改 UI 与图标，运行时代码路径未变。
 
-## 6. 测试与验证
+## 7. 测试与验证
 
 - `tests/rust_core.rs`：隔离 `LUDUS_HOME` + 临时游戏目录 + 本地 bare remote；3 个测试串行运行，使用全局 `TEST_LOCK`。
   - `compatibility_and_core_flow`：root_slug/DPAPI 兼容、备份、无变化备份不触碰仓库副本（mtime 不变）、指纹、manifest 合并、历史恢复、云端缺失恢复、恢复替换前备份、冲突保护与冲突副本、删除云端不动本地、自动备份间隔校验、`close_to_tray`。
@@ -118,8 +123,8 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - CI：`.github/workflows/ci.yml` 在 Windows runner 上执行 `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --test rust_core`，安装 Inno Setup 后调用 `build-rust.ps1`，上传安装包 artifact；tag `v*` 自动发布 GitHub Release。
 - 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；0.5.0 在隔离环境 UI 验证了后台扫描、设置页仓库大小/维护区布局、25→20 个快照历史清理（本地/远端一致、state 更新）、单实例第二进程退出、1 分钟自动备份检测到变化并推送（20→21 个提交）、HMCL 启动器运行时不误判为 Minecraft。
 
-## 7. Python 0.3.1 基线（保留）
+## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.5.0。
-- 升级到 0.5.0 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.5.1。
+- 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
