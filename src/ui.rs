@@ -393,11 +393,15 @@ fn world_rows(rt: &Runtime, worlds: &[WorldInfo], state: &AppState) -> Vec<World
             } else {
                 ("未备份".to_string(), warn_color())
             };
+            let modified_text = scanner::world_modified(&w.source)
+                .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_else(|| "未知".to_string());
             let last_backup_text = state
                 .worlds
                 .get(&w.key)
-                .map(|info| format!("最近备份：{}", format_time(&info.last_backup_at)))
-                .unwrap_or_default();
+                .map(|info| format_time(&info.last_backup_at))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "从未备份".to_string());
             WorldRow {
                 key: w.key.clone().into(),
                 icon: world_icon(rt, w),
@@ -405,6 +409,7 @@ fn world_rows(rt: &Runtime, worlds: &[WorldInfo], state: &AppState) -> Vec<World
                 instance: w.instance.clone().into(),
                 size_text: format!("{size_mb:.1} MB").into(),
                 files_text: format!("{count}").into(),
+                modified_text: modified_text.into(),
                 status_text: status_text.into(),
                 status_color,
                 path_text: w.source.to_string_lossy().to_string().into(),
@@ -493,14 +498,12 @@ fn update_world_detail(rt: &Runtime) {
             rt.ui.set_detail_icon(row.icon.clone());
             rt.ui.set_detail_name(row.name.clone());
             rt.ui.set_detail_instance(row.instance.clone());
-            let meta = format!("大小：{} / {} 个文件\n本地路径：\n{}", row.size_text, row.files_text, row.path_text);
+            let meta = format!(
+                "大小：{} / {} 个文件\n存档修改时间：{}\n最近备份时间：{}\n本地路径：\n{}",
+                row.size_text, row.files_text, row.modified_text, row.last_backup_text, row.path_text
+            );
             rt.ui.set_detail_meta(meta.into());
-            let status = if row.last_backup_text.is_empty() {
-                row.status_text.to_string()
-            } else {
-                format!("{}\n{}", row.status_text, row.last_backup_text)
-            };
-            rt.ui.set_detail_status(status.into());
+            rt.ui.set_detail_status(row.status_text.clone());
             rt.ui.set_detail_status_color(row.status_color);
             rt.ui.set_detail_delete_enabled(row.synced);
             rt.ui.set_detail_backup_enabled(true);

@@ -91,10 +91,10 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 
 - `tests/rust_core.rs`：隔离 `LUDUS_HOME` + 临时游戏目录 + 本地 bare remote；覆盖 root_slug/DPAPI 兼容、备份、无变化不提交、指纹、manifest 合并、历史恢复、云端缺失恢复、冲突保护与冲突副本、删除云端不动本地、自动备份间隔校验、close_to_tray。
 - Python 基线测试：`tests/e2e.py`、`tests/test_queue.py`、`tests/test_auto_backup.py`、`tests/test_cloud_restore.py`（0.3.1 回归）。
-- 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；隔离环境 UI 全流程（恢复、设置保存、1 分钟自动备份、关闭到托盘）；Python 0.3.1 vs Rust 0.4.0 体积/启动/内存/CPU 对比见 README（0.4.1 仅修复图标显示）。
+- 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；隔离环境 UI 全流程（恢复、设置保存、1 分钟自动备份、关闭到托盘）；Python 0.3.1 vs Rust 0.4.0 体积/启动/内存/CPU 对比见 README（0.4.1 修复图标显示，0.4.2 补充修改时间与备份时间）。
 
 ## 7. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.4.1。
-- 升级到 0.4.1 不需要迁移数据；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.4.2。
+- 升级到 0.4.2 不需要迁移数据；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。

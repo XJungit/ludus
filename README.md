@@ -2,7 +2,7 @@
 
 Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工具。目前支持 Minecraft Java 世界（包括 PCL2 / HMCL 版本隔离、Prism 实例和官方启动器布局），核心与数据模型面向后续扩展更多游戏存档。
 
-当前版本：**0.4.1**（修复：存档卡片与详情显示存档自带的 `icon.png`）（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时）。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
+当前版本：**0.4.2**（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时；包含 0.4.1 存档图标加载与 0.4.2 修改时间/备份时间显示）。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
 
 ## 特性
 
@@ -17,18 +17,19 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 - **串行任务队列**：快速连续操作（例如连续删除两个云端存档）会按顺序全部执行，不再丢弃后续请求；状态栏显示当前任务与队列数量。
 - GitHub PAT 使用 Windows DPAPI 加密保存，仅当前 Windows 用户可解密；Rust 版通过 Git 环境配置（`GIT_CONFIG_COUNT`）传递认证头，不写入仓库配置、URL 或命令行参数。
 - 存档图标：优先显示存档目录自带的 `icon.png`（缺失或损坏时回退内置草方块图标）；切换到不同存档时右侧详情图标同步切换。
+- 时间信息：概览卡片、右侧详情和「本地存档」列表显示存档修改时间（取存档目录内非忽略文件的最新修改时间）与最近备份时间（未备份显示「从未备份」）。
 - 深色桌面界面（Slint 1.19，软件渲染 + winit）、Per-Monitor DPI 支持、后台线程执行所有 Git/网络操作。
 
 ## 安装与构建
 
 ### 运行成品
 
-- 安装包：`dist/installer/Ludus-Setup-0.4.1.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
+- 安装包：`dist/installer/Ludus-Setup-0.4.2.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
 - 默认安装目录：`D:\Software\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
 - 用户端无需安装 Python 或 Rust 运行时；备份功能需要系统 `git.exe`（Git for Windows）。
 - 程序为单文件 `Ludus.exe`（约 11.8 MB）。
 
-### 从源码运行 / 重新构建（Rust 0.4.1）
+### 从源码运行 / 重新构建（Rust 0.4.2）
 
 要求：Windows 10/11 x64、Rust 1.85+（本机验证 rustc/cargo 1.101.0，MSVC 工具链）、Git 2.56+。构建安装包另需 Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）。
 
@@ -36,10 +37,10 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 cargo run --release                  # 从源码启动 GUI
 cargo test --test rust_core          # Rust 核心集成测试（隔离临时 HOME / 本地 bare remote）
 cargo build --release                # 生成 target\release\Ludus.exe
-pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.4.1.exe
+pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.4.2.exe
 ```
 
-依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.4.1 版本资源由 `build.rs` 写入。
+依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.4.2 版本资源由 `build.rs` 写入。
 
 ### Python 0.3.1 基线（保留）
 

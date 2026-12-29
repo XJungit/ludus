@@ -3,7 +3,7 @@ use sha1::{Digest, Sha1};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn strip_verbatim(path: &Path) -> PathBuf {
     let s = path.to_string_lossy();
@@ -253,6 +253,34 @@ pub fn world_stats(world_dir: &Path) -> (u64, f64) {
         }
     }
     (count, total as f64 / (1024.0 * 1024.0))
+}
+
+/// Latest modification time of non-excluded files in the world folder
+/// (falls back to the folder mtime when no files are found).
+pub fn world_modified(world_dir: &Path) -> Option<SystemTime> {
+    let mut newest: Option<SystemTime> = None;
+    let mut stack = vec![world_dir.to_path_buf()];
+    while let Some(folder) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&folder) else { continue };
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if !EXCLUDE_DIRS.contains(&name.as_str()) {
+                    stack.push(entry.path());
+                }
+            } else if ft.is_file() && !EXCLUDE_FILES.contains(&name.as_str()) {
+                if let Ok(md) = entry.metadata() {
+                    if let Ok(modified) = md.modified() {
+                        if newest.map_or(true, |current| modified > current) {
+                            newest = Some(modified);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    newest.or_else(|| fs::metadata(world_dir).ok().and_then(|md| md.modified().ok()))
 }
 
 fn mtime_ns(md: &fs::Metadata) -> Option<i128> {
