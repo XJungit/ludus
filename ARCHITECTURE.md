@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.4.0，Rust + Slint）
+# Ludus 架构说明（v0.4.x，Rust + Slint）
 
-> 0.4.0 为 Rust + Slint 原生实现；0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
+> 0.4.x 为 Rust + Slint 原生实现；0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
 
 ## 1. 分层
 
@@ -38,7 +38,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 | `src/service.rs` | 与 Python `AppService` 对齐的门面：设置、列表、云端列表（本地存在/恢复目标）、自动备份候选、备份/历史/恢复/删除/连接测试 |
 | `src/ui.rs` | Slint 绑定、Runtime、单 worker 串行队列、日志、对话框状态、自动备份定时器、游戏状态定时器、托盘与关闭到托盘 |
 | `ui/app.slint` | 深色主题（与 Python 调色板一致）、存档库/本地存档/云端存档/历史快照/设置五页、模态对话框、`SystemTrayIcon` |
-| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.4.0 版本信息 |
+| `build.rs` | 编译 Slint UI；用 winresource 写入 `assets/app.ico` 与 0.4.x 版本信息 |
 
 ## 3. 数据与状态
 
@@ -91,10 +91,10 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App、�
 
 - `tests/rust_core.rs`：隔离 `LUDUS_HOME` + 临时游戏目录 + 本地 bare remote；覆盖 root_slug/DPAPI 兼容、备份、无变化不提交、指纹、manifest 合并、历史恢复、云端缺失恢复、冲突保护与冲突副本、删除云端不动本地、自动备份间隔校验、close_to_tray。
 - Python 基线测试：`tests/e2e.py`、`tests/test_queue.py`、`tests/test_auto_backup.py`、`tests/test_cloud_restore.py`（0.3.1 回归）。
-- 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；隔离环境 UI 全流程（恢复、设置保存、1 分钟自动备份、关闭到托盘）；Python 0.3.1 vs Rust 0.4.0 体积/启动/内存/CPU 对比见 README。
+- 实测：真实私有 GitHub 仓库只读验证（DPAPI 解密真实 Token、云端列表、恢复 131 个文件逐字节一致）；隔离环境 UI 全流程（恢复、设置保存、1 分钟自动备份、关闭到托盘）；Python 0.3.1 vs Rust 0.4.0 体积/启动/内存/CPU 对比见 README（0.4.1 仅修复图标显示）。
 
 ## 7. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.4.0。
-- 升级到 0.4.0 不需要迁移数据；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.4.1。
+- 升级到 0.4.1 不需要迁移数据；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。

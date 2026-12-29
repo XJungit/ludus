@@ -20,6 +20,7 @@ global Theme {
 
 export struct WorldRow {
     key: string,
+    icon: image,
     name: string,
     instance: string,
     size-text: string,
@@ -210,6 +211,7 @@ export component AppWindow inherits Window {
     // ---------- models / state ----------
     in-out property <int> view: 0;
     in property <[WorldRow]> worlds;
+    in property <image> default-world-icon: @image-url("../assets/world.png");
     in property <[CloudRow]> cloud-worlds;
     in property <[HistoryRow]> history-rows;
     in-out property <int> selected-world: -1;
@@ -231,6 +233,7 @@ export component AppWindow inherits Window {
     in-out property <string> log-text: "";
 
     // overview detail
+    in-out property <image> detail-icon: @image-url("../assets/world.png");
     in-out property <string> detail-name: "未选择存档";
     in-out property <string> detail-instance: "";
     in-out property <string> detail-meta: "";
@@ -421,7 +424,7 @@ export component AppWindow inherits Window {
                                         border-width: 1px;
                                         border-color: idx == root.selected-world ? Theme.accent : transparent;
                                         clip: true;
-                                        Image { x: 12px; y: 13px; width: 54px; height: 54px; source: @image-url("../assets/world.png"); }
+                                        Image { x: 12px; y: 13px; width: 54px; height: 54px; source: row.icon; }
                                         Text { x: 80px; y: 10px; width: parent.width - 94px; text: row.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
                                         Text { x: 80px; y: 34px; width: parent.width - 94px; text: row.instance + "  ·  " + row.files-text + " 个文件"; color: Theme.muted; font-size: 12px; overflow: elide; }
                                         Text { x: 80px; y: 54px; width: parent.width - 94px; text: row.status-text; color: row.status-color; font-size: 12px; font-weight: 600; overflow: elide; }
@@ -442,7 +445,7 @@ export component AppWindow inherits Window {
                                 Rectangle {
                                     height: 76px;
                                     background: transparent;
-                                    Image { x: (parent.width - 68px) / 2; y: 2px; width: 68px; height: 68px; source: @image-url("../assets/world.png"); }
+                                    Image { x: (parent.width - 68px) / 2; y: 2px; width: 68px; height: 68px; source: root.detail-icon; }
                                 }
                                 Text { text: root.detail-name; color: Theme.text; font-size: 20px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
                                 Rectangle {

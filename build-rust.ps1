@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $cargo = Get-Command cargo -ErrorAction SilentlyContinue
 if (-not $cargo) { throw "未找到 cargo，请先安装 Rust 工具链（https://rustup.rs）" }
@@ -19,6 +19,6 @@ if (-not $iscc) { throw "未找到 Inno Setup ISCC.exe，请先安装 Inno Setup
 $iss = Join-Path $root "installer\Ludus.iss"
 & $iscc $iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
-$setup = Join-Path $root "dist\installer\Ludus-Setup-0.4.0.exe"
+$setup = Join-Path $root "dist\installer\Ludus-Setup-0.4.1.exe"
 "构建完成：$exe"
 "安装包：$setup"

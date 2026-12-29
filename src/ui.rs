@@ -371,6 +371,17 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
     }
 }
 
+fn world_icon(rt: &Runtime, world: &WorldInfo) -> slint::Image {
+    let icon_path = world.source.join("icon.png");
+    if icon_path.is_file() {
+        // Slint caches decoded images by path + mtime, so refreshes pick up icon changes.
+        if let Ok(icon) = slint::Image::load_from_path(&icon_path) {
+            return icon;
+        }
+    }
+    rt.ui.get_default_world_icon()
+}
+
 fn world_rows(rt: &Runtime, worlds: &[WorldInfo], state: &AppState) -> Vec<WorldRow> {
     worlds
         .iter()
@@ -389,6 +400,7 @@ fn world_rows(rt: &Runtime, worlds: &[WorldInfo], state: &AppState) -> Vec<World
                 .unwrap_or_default();
             WorldRow {
                 key: w.key.clone().into(),
+                icon: world_icon(rt, w),
                 name: w.name.clone().into(),
                 instance: w.instance.clone().into(),
                 size_text: format!("{size_mb:.1} MB").into(),
@@ -478,6 +490,7 @@ fn update_world_detail(rt: &Runtime) {
     let row = if idx >= 0 { model.row_data(idx as usize) } else { None };
     match row {
         Some(row) => {
+            rt.ui.set_detail_icon(row.icon.clone());
             rt.ui.set_detail_name(row.name.clone());
             rt.ui.set_detail_instance(row.instance.clone());
             let meta = format!("大小：{} / {} 个文件\n本地路径：\n{}", row.size_text, row.files_text, row.path_text);
@@ -493,6 +506,7 @@ fn update_world_detail(rt: &Runtime) {
             rt.ui.set_detail_backup_enabled(true);
         }
         None => {
+            rt.ui.set_detail_icon(rt.ui.get_default_world_icon());
             rt.ui.set_detail_name("未选择存档".into());
             rt.ui.set_detail_instance("".into());
             rt.ui.set_detail_meta("".into());
