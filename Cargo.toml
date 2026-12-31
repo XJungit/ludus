@@ -23,7 +23,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 sha1 = "0.10"
 sha2 = "0.10"
 notify = "8"
-base64 = "0.22"
+base64 = "0.23"
 tar = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
 rfd = { version = "0.18", default-features = false }
