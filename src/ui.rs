@@ -1642,6 +1642,65 @@ fn load_settings_form(rt: &Runtime) {
         .set_repo_size_text(format!("仓库大小：{}", format_size(rt.svc.repo_size())).into());
 }
 
+/// Map a dropped folder to the game root that actually contains `saves/`-style layouts.
+fn dropped_root_for(path: &Path) -> PathBuf {
+    let dir = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent().unwrap_or(path).to_path_buf()
+    };
+    // An instance folder (Prism/CurseForge style): use its inner .minecraft as the root.
+    if dir.join(".minecraft").join("saves").is_dir() {
+        return dir.join(".minecraft");
+    }
+    // Dropping an `instances`, `profiles` or `versions` folder means its launcher root.
+    if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
+        if ["instances", "profiles", "versions"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n))
+        {
+            if let Some(parent) = dir.parent() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    let is_world = dir.join("level.dat").is_file();
+    let is_saves = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("saves"))
+        .unwrap_or(false);
+    if is_world || is_saves {
+        let mut fallback: Option<PathBuf> = None;
+        for ancestor in dir.ancestors().skip(1).take(8) {
+            if ancestor
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.eq_ignore_ascii_case(".minecraft"))
+                .unwrap_or(false)
+            {
+                return ancestor.to_path_buf();
+            }
+            if ancestor.join("instances").is_dir()
+                || ancestor.join("profiles").is_dir()
+                || ancestor.join("versions").is_dir()
+            {
+                return ancestor.to_path_buf();
+            }
+            if fallback.is_none() && ancestor.join("saves").is_dir() {
+                fallback = Some(ancestor.to_path_buf());
+            }
+        }
+        if let Some(found) = fallback {
+            return found;
+        }
+        if let Some(parent) = dir.parent() {
+            return parent.to_path_buf();
+        }
+    }
+    dir
+}
+
 fn add_root_to_form(rt: &Runtime, path: &str) {
     let path = path.trim();
     if path.is_empty() {
@@ -1974,6 +2033,48 @@ fn wire_callbacks(rt: &Rc<Runtime>) {
         let rt = rt.clone();
         ui.on_diff_history(move || {
             request_diff_history(&rt);
+        });
+    }
+    {
+        ui.on_can_drop_files(|data| data.has_file_paths());
+    }
+    {
+        let rt = rt.clone();
+        ui.on_drop_files(move |data| {
+            let Ok(paths) = data.file_paths() else {
+                show_info(
+                    &rt,
+                    "无法读取拖放内容",
+                    "未能读取拖放的文件路径，请重试或使用「浏览添加目录」。",
+                );
+                return;
+            };
+            let mut added: Vec<String> = Vec::new();
+            for path in paths {
+                let root = dropped_root_for(path);
+                if root.is_dir() {
+                    let text = root.to_string_lossy().to_string();
+                    add_root_to_form(&rt, &text);
+                    if !added.iter().any(|item| item.eq_ignore_ascii_case(&text)) {
+                        added.push(text);
+                    }
+                }
+            }
+            if added.is_empty() {
+                show_info(
+                    &rt,
+                    "未识别到游戏目录",
+                    "请把 .minecraft、包含 saves 的游戏目录、启动器实例目录或存档目录拖入窗口。",
+                );
+                return;
+            }
+            rt.ui.set_view(4);
+            append_log(&rt, &format!("已通过拖放添加根目录：{}", added.join("；")));
+            show_info(
+                &rt,
+                "已添加根目录",
+                "已把拖放的目录加入设置页的根目录列表。\n\n请确认后点击「保存设置」使其生效。",
+            );
         });
     }
     {
@@ -2783,4 +2884,86 @@ pub fn run() -> Result<(), slint::PlatformError> {
     drop(game_timer);
     drop(exit_timer);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dropped_root_for;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("{prefix}_{}_{}", std::process::id(), nanos));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(path: &Path, bytes: &[u8]) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn dropped_folders_map_to_game_roots() {
+        let td = temp_dir("ludus_drop_roots_");
+        let mc = td.join("official").join(".minecraft");
+        touch(&mc.join("saves").join("Alpha").join("level.dat"), b"level");
+        assert_eq!(dropped_root_for(&mc), mc);
+        assert_eq!(dropped_root_for(&mc.join("saves").join("Alpha")), mc);
+        assert_eq!(dropped_root_for(&mc.join("saves")), mc);
+        assert_eq!(
+            dropped_root_for(&mc.join("saves").join("Alpha").join("level.dat")),
+            mc
+        );
+        let inst = td.join("PrismLauncher").join("instances").join("Main");
+        touch(
+            &inst
+                .join(".minecraft")
+                .join("saves")
+                .join("Beta")
+                .join("level.dat"),
+            b"level",
+        );
+        assert_eq!(dropped_root_for(&inst), inst.join(".minecraft"));
+        assert_eq!(
+            dropped_root_for(&td.join("PrismLauncher")),
+            td.join("PrismLauncher")
+        );
+        let modrinth = td.join("ModrinthApp");
+        touch(
+            &modrinth
+                .join("profiles")
+                .join("P1")
+                .join("saves")
+                .join("Gamma")
+                .join("level.dat"),
+            b"level",
+        );
+        assert_eq!(
+            dropped_root_for(
+                &modrinth
+                    .join("profiles")
+                    .join("P1")
+                    .join("saves")
+                    .join("Gamma")
+            ),
+            modrinth
+        );
+        assert_eq!(dropped_root_for(&modrinth.join("profiles")), modrinth);
+        let plain = td.join("Game");
+        touch(
+            &plain.join("saves").join("Delta").join("level.dat"),
+            b"level",
+        );
+        assert_eq!(dropped_root_for(&plain), plain);
+        assert_eq!(dropped_root_for(&plain.join("saves").join("Delta")), plain);
+        let _ = fs::remove_dir_all(&td);
+    }
 }

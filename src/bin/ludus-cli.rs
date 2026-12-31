@@ -36,7 +36,7 @@ const HELP: &str = "Ludus CLI —— Minecraft 存档备份 / 恢复 / 校验
   diagnostics                     导出脱敏诊断信息到数据目录 diagnostics/（不上传）
   repo-create <仓库名或 owner/repo> [--save]
                                   用已保存的 GitHub Token 创建私有仓库；--save 写入配置
-  update-check                    检查是否有新版本
+  update-check                    检查是否有新版本（使用已保存 Token 或 LUDUS_UPDATE_TOKEN）
 
 说明：
   --world 可填存档名称（唯一时）或 key（含空格时加引号）。

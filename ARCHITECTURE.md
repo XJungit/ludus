@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.7.0，Rust + Slint）
+# Ludus 架构说明（v0.7.1，Rust + Slint）
 
-> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，以这两节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，以这三节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
 
 ## 1. 分层
 
@@ -127,7 +127,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.0（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.1（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
 ## 9. 0.6.0（P0）实现摘要
 
@@ -176,3 +176,13 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - `Cargo.toml`、`build.rs`、`build-rust.ps1`、`installer/Ludus.iss` 版本 0.7.0；新增 `reqwest = { version = "0.12", default-features = false, features = ["blocking","json","native-tls"] }` 与 `[[bin]] ludus-cli`。
 - `tests/rust_core.rs` 共 9 项：新增 `snapshot_diff_and_diagnostics_redaction`（文件级 diff、排除清单、诊断脱敏含转义路径与 JSON 字段）与 `cli_status_json_and_usage_errors`（`--json status`、退出码 2）；`src/github.rs` 内 2 个单元测试（版本比较含预发布、仓库名解析）。CI 的 `cargo test --test rust_core` 会自动构建并测试 `ludus-cli`。
 - 已知限制：未实现完整中英双语界面、任务取消、拖放根目录；自动更新未做 Authenticode 代码签名和独立 Ed25519 签名，仅依赖 HTTPS + GitHub Release 资产 SHA-256 摘要；自动建仓仅支持 GitHub；Windows 安装包仍使用中文向导。发布仓库 `XJungit/ludus` 目前为私有，0.7.0 的更新检查为匿名请求，无法读取私有仓库 Release；需要将发布仓库设为公开，或后续加入专用更新凭据。
+
+## 11. 0.7.1 补强摘要
+
+- **私有发布仓库的更新**：`src/github.rs` 新增 `check_for_update_with_token(current, token)`，API 请求可带 `Authorization: Bearer`；`download_update(info, progress, token)` 在存在 `api_url` 时通过 GitHub API 资产地址（`Accept: application/octet-stream`）下载私有 Release 安装包，认证请求失败会回退匿名地址。`UpdateInfo.api_url` 不参与 CLI JSON 序列化。
+- **Token 选择**：`src/service.rs` 的 `update_token` 优先读取环境变量 `LUDUS_UPDATE_TOKEN`，否则读取 `config.json` 中经 DPAPI 保存的 GitHub Token；仅用于更新检查与下载，不写入日志或诊断。匿名/无权限的 404 与 Token 无权限的错误信息分别说明。发布页回退（`releases/latest` 重定向）和 `<installer>.sha256` 校验文件获取摘要仍用于匿名或 API 限流场景。
+- **脱敏**：诊断导出的敏感值集合加入 `LUDUS_UPDATE_TOKEN`，日志中出现时替换为 `<已隐藏>`。
+- **拖放根目录**：`ui/app.slint` 在窗口根部增加 `DropArea`，`can-drop-files(data-transfer) -> bool` 与 `drop-files(data-transfer)` 由 Rust 实现；`src/ui.rs` 的 `dropped_root_for` 将拖入的 `.minecraft`、游戏根、启动器实例目录（含 `.minecraft`）、`saves` 目录、`profiles`/`instances`/`versions` 目录或单个存档目录映射为实际根目录，并复用 `add_root_to_form` 去重；界面切到设置页并提示点击「保存设置」。
+- **测试**：新增 `ui::tests::dropped_folders_map_to_game_roots`（官方、Prism/.minecraft 实例、Modrinth profiles、普通 saves 布局）与 `github::tests::authenticated_private_asset_download`（`#[ignore]`，需设置 `LUDUS_UPDATE_TOKEN`；本地已用 gh 凭据对 v0.7.0 私有 Release 资产实测下载 6.4 MB 并通过 SHA-256 校验）。`check_for_update_with_token` 已用同一 Token 实测返回“无更新”。
+- **版本与文档**：`Cargo.toml`、`build.rs`、`build-rust.ps1`、`installer/Ludus.iss` 升级到 0.7.1；README / README.en.md 更新自动更新、LUDUS_UPDATE_TOKEN 与拖放根目录说明。
+- **仍未完成**：完整中英双语界面切换、任务取消。

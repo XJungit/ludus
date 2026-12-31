@@ -21,6 +21,9 @@ pub struct UpdateInfo {
     pub tag: String,
     pub asset_name: String,
     pub download_url: String,
+    /// GitHub API asset URL used for authenticated private-repository downloads.
+    #[serde(skip_serializing)]
+    pub api_url: Option<String>,
     pub size: u64,
     pub digest: Option<String>,
     pub html_url: String,
@@ -186,18 +189,29 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     a > b
 }
 
-fn latest_release(repo: &str) -> Result<(String, String, Vec<Value>), String> {
+fn latest_release(repo: &str, token: Option<&str>) -> Result<(String, String, Vec<Value>), String> {
     let http = client(20)?;
     let user_agent = format!("Ludus/{}", config::app_version());
-    let resp = http
+    let mut request = http
         .get(format!("{API_BASE}/repos/{repo}/releases/latest"))
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", &user_agent)
+        .header("User-Agent", &user_agent);
+    if let Some(token) = token.filter(|t| !t.trim().is_empty()) {
+        request = request.header("Authorization", format!("Bearer {}", token.trim()));
+    }
+    let resp = request
         .send()
         .map_err(|e| format!("无法连接 GitHub 检查更新：{e}"))?;
     let status = resp.status();
     let body: Value = resp.json().unwrap_or(Value::Null);
     if !status.is_success() {
+        // A token scoped to the backup repository may be rejected here, or it may
+        // simply be invalid. Retry anonymously (works for public release repos).
+        if token.is_some() {
+            if let Ok(fallback) = latest_release(repo, None) {
+                return Ok(fallback);
+            }
+        }
         // The unauthenticated GitHub API is limited to 60 requests/hour per IP.
         // Fall back to the public releases page so shared IPs can still update.
         if matches!(status.as_u16(), 403 | 429) {
@@ -213,7 +227,10 @@ fn latest_release(repo: &str) -> Result<(String, String, Vec<Value>), String> {
             }
         }
         if status.as_u16() == 404 {
-            return Err("检查更新失败（HTTP 404）：无法读取 GitHub 发布信息。若发布仓库（XJungit/ludus）是私有仓库，匿名更新检查无法访问，需要将发布仓库设为公开。".to_string());
+            if token.is_some() {
+                return Err("检查更新失败（HTTP 404）：当前 GitHub Token 无权访问发布仓库 XJungit/ludus。请在设置中保存一个对该仓库有读取权限的 Token（例如可访问该仓库的 classic PAT），或使用环境变量 LUDUS_UPDATE_TOKEN；也可以将发布仓库设为公开。".to_string());
+            }
+            return Err("检查更新失败（HTTP 404）：无法读取 GitHub 发布信息。若发布仓库（XJungit/ludus）是私有仓库，匿名更新检查无法访问；请在设置中保存有权限的 GitHub Token，使用 LUDUS_UPDATE_TOKEN，或将发布仓库设为公开。".to_string());
         }
         return Err(format!(
             "检查更新失败（HTTP {}）：{}",
@@ -291,11 +308,15 @@ fn parse_sha256_text(text: &str) -> Option<String> {
 }
 
 /// Fetch the checksum published alongside the installer asset (`<installer>.sha256`).
-fn fetch_checksum_asset(download_url: &str) -> Result<String, String> {
+fn fetch_checksum_asset(download_url: &str, token: Option<&str>) -> Result<String, String> {
     let http = client(20)?;
-    let resp = http
+    let mut request = http
         .get(format!("{download_url}.sha256"))
-        .header("User-Agent", format!("Ludus/{}", config::app_version()))
+        .header("User-Agent", format!("Ludus/{}", config::app_version()));
+    if let Some(token) = token.filter(|t| !t.trim().is_empty()) {
+        request = request.header("Authorization", format!("Bearer {}", token.trim()));
+    }
+    let resp = request
         .send()
         .map_err(|e| format!("无法下载安装包校验文件：{e}"))?;
     let status = resp.status();
@@ -315,7 +336,16 @@ fn fetch_checksum_asset(download_url: &str) -> Result<String, String> {
 
 /// Check the latest GitHub Release. Returns None when the installed version is current.
 pub fn check_for_update(current_version: &str) -> Result<Option<UpdateInfo>, String> {
-    let (tag, html_url, assets) = latest_release(UPDATE_REPO)?;
+    check_for_update_with_token(current_version, None)
+}
+
+/// Like [`check_for_update`], but authenticates to the GitHub API when `token` is set.
+/// This makes update checks work for private release repositories the token can read.
+pub fn check_for_update_with_token(
+    current_version: &str,
+    token: Option<&str>,
+) -> Result<Option<UpdateInfo>, String> {
+    let (tag, html_url, assets) = latest_release(UPDATE_REPO, token)?;
     if tag.is_empty() || !is_newer(&tag, current_version) {
         return Ok(None);
     }
@@ -349,13 +379,18 @@ pub fn check_for_update(current_version: &str) -> Result<Option<UpdateInfo>, Str
     }
     let digest = match digest {
         Some(value) => Some(value),
-        None => Some(fetch_checksum_asset(&url)?),
+        None => Some(fetch_checksum_asset(&url, token)?),
     };
+    let api_url = asset
+        .get("url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
     Ok(Some(UpdateInfo {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
         tag,
         asset_name: name,
         download_url: url,
+        api_url,
         size,
         digest,
         html_url,
@@ -368,7 +403,11 @@ fn hex_sha256(bytes: &[u8]) -> String {
 
 /// Download the installer to `<data>/updates/` and verify its SHA-256 against the GitHub API
 /// asset digest. Refuses to install when no digest is published.
-pub fn download_update(info: &UpdateInfo, progress: &dyn Fn(&str)) -> Result<PathBuf, String> {
+pub fn download_update(
+    info: &UpdateInfo,
+    progress: &dyn Fn(&str),
+    token: Option<&str>,
+) -> Result<PathBuf, String> {
     let digest = info
         .digest
         .as_deref()
@@ -388,13 +427,40 @@ pub fn download_update(info: &UpdateInfo, progress: &dyn Fn(&str)) -> Result<Pat
     let tmp = dir.join(format!("{safe_name}.part"));
     progress(&format!("正在下载 {}…", safe_name));
     let http = client(600)?;
-    let mut resp = http
-        .get(&info.download_url)
-        .send()
-        .map_err(|e| format!("下载更新失败：{e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("下载更新失败（HTTP {}）", resp.status().as_u16()));
+    let user_agent = format!("Ludus/{}", config::app_version());
+    let token = token.filter(|t| !t.trim().is_empty());
+    let mut response = if let (Some(token), Some(api_url)) = (token, info.api_url.as_deref()) {
+        http.get(api_url)
+            .header("Accept", "application/octet-stream")
+            .header("Authorization", format!("Bearer {}", token.trim()))
+            .header("User-Agent", &user_agent)
+            .send()
+            .map_err(|e| format!("下载更新失败：{e}"))?
+    } else {
+        http.get(&info.download_url)
+            .header("User-Agent", &user_agent)
+            .send()
+            .map_err(|e| format!("下载更新失败：{e}"))?
+    };
+    // If the token cannot read the release repository, try the anonymous URL
+    // (works when the repository is public).
+    if !response.status().is_success() && token.is_some() {
+        let retry = http
+            .get(&info.download_url)
+            .header("User-Agent", &user_agent)
+            .send()
+            .map_err(|e| format!("下载更新失败：{e}"))?;
+        if retry.status().is_success() {
+            response = retry;
+        }
     }
+    if !response.status().is_success() {
+        return Err(format!(
+            "下载更新失败（HTTP {}）",
+            response.status().as_u16()
+        ));
+    }
+    let mut resp = response;
     let mut file = fs::File::create(&tmp).map_err(|e| format!("创建更新文件失败：{e}"))?;
     let mut hasher = Sha256::new();
     let mut total: u64 = 0;
@@ -499,5 +565,45 @@ mod tests {
         );
         assert!(github_repo_parts("git@github.com:owner/repo.git").is_err());
         assert!(github_repo_parts("C:\\tmp\\repo.git").is_err());
+    }
+
+    /// Opt-in live test: set LUDUS_UPDATE_TOKEN to a token that can read the release repo.
+    #[test]
+    #[ignore = "requires LUDUS_UPDATE_TOKEN with read access to the release repository"]
+    fn authenticated_private_asset_download() {
+        let token = std::env::var("LUDUS_UPDATE_TOKEN").expect("set LUDUS_UPDATE_TOKEN");
+        let (tag, html_url, assets) = latest_release(UPDATE_REPO, Some(&token)).expect("release");
+        let asset = assets
+            .iter()
+            .find(|a| {
+                a.get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|n| n.starts_with("Ludus-Setup-") && n.ends_with(".exe"))
+                    .unwrap_or(false)
+            })
+            .expect("installer asset");
+        let name = asset["name"].as_str().unwrap().to_string();
+        let info = UpdateInfo {
+            version: tag.trim_start_matches('v').to_string(),
+            tag,
+            asset_name: name,
+            download_url: asset["browser_download_url"].as_str().unwrap().to_string(),
+            api_url: asset
+                .get("url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            size: asset["size"].as_u64().unwrap_or(0),
+            digest: asset
+                .get("digest")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            html_url,
+        };
+        let home = std::env::temp_dir().join(format!("ludus_update_dl_{}", std::process::id()));
+        std::env::set_var("LUDUS_HOME", &home);
+        let path = download_update(&info, &|_| {}, Some(&token)).expect("download");
+        assert!(path.is_file());
+        assert!(std::fs::metadata(&path).unwrap().len() > 1_000_000);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

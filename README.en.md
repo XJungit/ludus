@@ -2,9 +2,13 @@
 
 [中文说明](README.md)
 
-Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.0** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
+Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.1** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
 
 ## Highlights
+
+### 0.7.1 (update and drag-and-drop polish)
+- Update checks and downloads can authenticate with the saved GitHub token, or with a dedicated token in the `LUDUS_UPDATE_TOKEN` environment variable. This lets the app read releases of the private `XJungit/ludus` repository when the token has access; public release repositories still work anonymously. Failed token access falls back to anonymous requests.
+- Drag game folders onto the main window to add roots: `.minecraft`, a game root, a launcher instance folder, a `saves` folder, or a world folder. The resolved root is added to the Settings list and becomes active after saving settings. Instance folders are mapped to their inner `.minecraft` directory.
 
 ### 0.7.0 (P1 — access and maintainability)
 - Any Git remote: `owner/repo` (GitHub only), full Git URLs, or a local bare repository. Tokens are sent only to github.com; other platforms use Git Credential Manager or SSH.
@@ -23,7 +27,7 @@ Ludus backs up Minecraft Java Edition worlds to a private Git repository and res
 
 ## Install and build
 
-- Installer: `dist/installer/Ludus-Setup-0.7.0.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
+- Installer: `dist/installer/Ludus-Setup-0.7.1.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
 - Portable folder: `dist/Ludus-Rust/Ludus.exe` and `dist/Ludus-Rust/ludus-cli.exe`.
 - Requirements: Windows 10/11 x64 and Git for Windows (`git.exe` on PATH). No Python runtime is needed. Building requires Rust 1.85+ (verified with 1.101.0, MSVC), Inno Setup 6.7+ for the installer.
 
@@ -79,22 +83,23 @@ ludus-cli update-check
 - `backup` defaults to all local worlds; it refuses worlds whose `session.lock` is in use unless `--force` is passed (which also skips the running-game check).
 - `prune` is preview-only unless `--apply` is given. `--mode/--keep/--daily/--weekly/--monthly` override the saved policy for that invocation. Both preview and apply require local and remote history to be in sync.
 - `verify` exits 1 when verification fails. `diagnostics` writes a redacted JSON file locally and never uploads it.
+- `update-check` uses the saved GitHub token for API access; set `LUDUS_UPDATE_TOKEN` to a token that can read the release repository to override it (useful when the backup token is scoped only to a backup repository).
 
 ## Data and portable mode
 
 - Default data directory: `%LOCALAPPDATA%\Ludus` containing the local Git work repository, `config.json`, `state.json`, `scan_cache.json`, `logs/`, `diagnostics/`, and `updates/`.
 - GitHub tokens are encrypted with Windows DPAPI for the current user. They are never committed, logged, or passed on the Git command line (authentication uses `GIT_CONFIG_COUNT` for github.com).
-- `LUDUS_HOME` overrides the data directory. `MC_CLOUD_SAVE_HOME` / `MC_CLOUD_SAVE_TOKEN` are still recognized for older setups.
+- `LUDUS_HOME` overrides the data directory. `MC_CLOUD_SAVE_HOME` / `MC_CLOUD_SAVE_TOKEN` are still recognized for older setups. `LUDUS_UPDATE_TOKEN` optionally overrides the token used for update checks/downloads only.
 - **Portable mode**: create an empty file named `portable.flag` beside the executable; data goes to `LudusData\` beside the executable. `LUDUS_HOME` still takes precedence.
 - Uninstalling the installed build asks whether to delete `%LOCALAPPDATA%\Ludus` (default: keep). It never deletes game saves or remote repositories. Portable `LudusData\` is not touched by the uninstaller.
 - Version 0.6.0 migrated `v2:` fingerprints to `v3:`; upgrades preserve configuration, state, and repository layout. Deleted files in a world are removed from the repository mirror on the next backup.
 
-## Security and limitations (0.7.0)
+## Security and limitations (0.7.1)
 
 - Automatic updates rely on HTTPS to github.com plus the release asset SHA-256 digest from the GitHub API. The app and installer are **not Authenticode-signed** and there is no independent signature; Windows may warn about an unknown publisher. Only update from the official `XJungit/ludus` repository.
-- Update checks use unauthenticated GitHub requests. The `XJungit/ludus` repository is currently private, so anonymous clients cannot read its releases and update checks will report that release information is unavailable until the release repository is made public (or a dedicated update credential is added in a future release). All other features are unaffected.
+- Update checks use the saved GitHub token when available. Because `XJungit/ludus` is private, the token (or `LUDUS_UPDATE_TOKEN`) must be able to read that repository; otherwise the app reports a clear permission error, while public release repositories still work anonymously.
 - Interface text is Simplified Chinese only; there is no English UI switch yet.
-- Task cancellation and drag-and-drop root folders are not implemented in 0.7.0.
+- Drag-and-drop root folders are supported in 0.7.1; task cancellation is still not implemented.
 - Minecraft Java Edition worlds are supported (official launcher, PCL2/HMCL version isolation, Prism, MultiMC, Modrinth App, ATLauncher, CurseForge layouts); other games are not yet supported.
 - History cleanup rewrites commits and force-pushes with lease. Keep protected snapshots if you need them, and expect other devices to require re-syncing after a cleanup.
 - Backup stops if Minecraft is running (detected by `javaw.exe` modules), except with explicit `--force` in the CLI or per-world auto-backup lock checks.
@@ -106,4 +111,4 @@ ludus-cli update-check
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0).
+See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0 and 0.7.1).

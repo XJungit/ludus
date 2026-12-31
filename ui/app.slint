@@ -348,6 +348,8 @@ export component AppWindow inherits Window {
     callback check-update();
     callback export-diagnostics();
     callback diff-history();
+    callback can-drop-files(data-transfer) -> bool;
+    callback drop-files(data-transfer);
     callback dialog-confirm();
     callback dialog-cancel();
 
@@ -1034,6 +1036,19 @@ export component AppWindow inherits Window {
                     text: root.game-status-text; color: root.game-status-color; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; overflow: elide;
                 }
             }
+        }
+    }
+
+    // Accept dropped game roots anywhere in the window.
+    DropArea {
+        width: 100%;
+        height: 100%;
+        can-drop(event) => {
+            root.can-drop-files(event.data) ? DragAction.copy : DragAction.none
+        }
+        dropped(event) => {
+            root.drop-files(event.data);
+            return event.proposed-action;
         }
     }
 

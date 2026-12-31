@@ -506,7 +506,9 @@ impl AppService {
     }
 
     pub fn check_update(&self) -> Result<Option<github::UpdateInfo>, String> {
-        github::check_for_update(config::app_version())
+        let cfg = config::load_config();
+        let token = update_token(&cfg);
+        github::check_for_update_with_token(config::app_version(), token.as_deref())
     }
 
     pub fn download_update(
@@ -520,7 +522,9 @@ impl AppService {
                 Some(f) => f,
                 None => &noop,
             };
-            github::download_update(info, cb)
+            let cfg = config::load_config();
+            let token = update_token(&cfg);
+            github::download_update(info, cb, token.as_deref())
         })
     }
 
@@ -638,11 +642,32 @@ impl AppService {
     }
 }
 
+/// Token used only for in-app update checks/downloads. `LUDUS_UPDATE_TOKEN` overrides
+/// the saved GitHub token, so a dedicated read-only token for the release repository
+/// can be used without replacing the backup token.
+fn update_token(cfg: &Config) -> Option<String> {
+    if let Ok(value) = std::env::var("LUDUS_UPDATE_TOKEN") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(value.to_string());
+        }
+    }
+    config::get_token(cfg)
+        .ok()
+        .filter(|token| !token.trim().is_empty())
+}
+
 fn redact_text(text: &str, cfg: &Config, token: &str) -> String {
     let mut out = text.to_string();
     let mut secrets: Vec<String> = Vec::new();
     if !token.trim().is_empty() && token.trim().len() >= 6 {
         secrets.push(token.trim().to_string());
+    }
+    if let Ok(update_token) = std::env::var("LUDUS_UPDATE_TOKEN") {
+        let update_token = update_token.trim();
+        if update_token.len() >= 6 {
+            secrets.push(update_token.to_string());
+        }
     }
     if !cfg.repo.trim().is_empty() {
         secrets.push(cfg.repo.trim().to_string());
