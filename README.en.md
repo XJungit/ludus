@@ -2,9 +2,13 @@
 
 [中文说明](README.md)
 
-Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.4** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. Ludus is open source under **GPL-3.0-only** (see [LICENSE](LICENSE)). GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
+Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.5** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. Ludus is open source under **GPL-3.0-only** (see [LICENSE](LICENSE)). GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
 
 ## Highlights
+
+### 0.7.5 (clearer retention settings)
+- The GFS controls now read “最近 [days] 天 · [weeks] 周 · [months] 月” and a dynamic line underneath explains the current policy: all of today's snapshots are kept; the newest snapshot of each day, week, and month within the configured windows is kept; 0 for weeks or months skips that tier.
+- The daily policy shows its own dynamic explanation, and the auto-backup description no longer gets clipped at the card edge.
 
 ### 0.7.4 (open source)
 - Released under **GPL-3.0-only**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
@@ -41,7 +45,7 @@ Ludus backs up Minecraft Java Edition worlds to a private Git repository and res
 
 ## Install and build
 
-- Installer: `dist/installer/Ludus-Setup-0.7.4.exe` (Inno Setup; shows the GPLv3 license page; installs `Ludus.exe`, `ludus-cli.exe`, `LICENSE.txt`, and `THIRD_PARTY_NOTICES.md`).
+- Installer: `dist/installer/Ludus-Setup-0.7.5.exe` (Inno Setup; shows the GPLv3 license page; installs `Ludus.exe`, `ludus-cli.exe`, `LICENSE.txt`, and `THIRD_PARTY_NOTICES.md`).
 - Portable folder: `dist/Ludus-Rust/Ludus.exe`, `dist/Ludus-Rust/ludus-cli.exe`, plus `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 - Requirements: Windows 10/11 x64 and Git for Windows (`git.exe` on PATH). No Python runtime is needed. Building requires Rust 1.85+ (verified with 1.101.0, MSVC), Inno Setup 6.7+ for the installer.
 
@@ -65,7 +69,7 @@ CI (`.github/workflows/ci.yml`) runs formatting, Clippy, unit tests, and the Rus
 5. **History** lists snapshots, restores to a new sibling directory, or replaces an existing save after first moving it to `<name>_backup_<timestamp>`. Snapshots can be pinned (never pruned) and annotated locally.
 6. **Snapshot diff**: select a non-oldest snapshot and use **对比上一快照** (compare with previous snapshot).
 7. **Auto backup**: enable a 1–1440 minute interval and optionally back up a world after it closes. Worlds locked by a running game are skipped. Closing the window can hide Ludus to the tray.
-8. **Retention and maintenance**: choose fixed-N, daily, GFS, or keep-all; **Clean old history** previews removals before rewriting local and remote history (force-with-lease) and running `git gc`. Pinned snapshots are always kept.
+8. **Retention and maintenance**: choose fixed-N, daily, GFS, or keep-all; for GFS, set how many recent days, weeks, and months to cover (all of today's snapshots are kept, plus the newest snapshot per day/week/month in those windows; 0 for weeks or months skips that tier); **Clean old history** previews removals before rewriting local and remote history (force-with-lease) and running `git gc`. Pinned snapshots are always kept.
 9. **Verify latest backup**, **Reclaim local space**, **Check for updates** (download → SHA-256 verification → confirm → silent install), and **Export diagnostics** are in Settings.
 
 The current UI text is Simplified Chinese. A full bilingual interface is not yet implemented.
@@ -108,7 +112,7 @@ ludus-cli update-check
 - Uninstalling the installed build asks whether to delete `%LOCALAPPDATA%\Ludus` (default: keep). It never deletes game saves or remote repositories. Portable `LudusData\` is not touched by the uninstaller.
 - Version 0.6.0 migrated `v2:` fingerprints to `v3:`; upgrades preserve configuration, state, and repository layout. Deleted files in a world are removed from the repository mirror on the next backup.
 
-## Security and limitations (0.7.4)
+## Security and limitations (0.7.5)
 
 - Automatic updates rely on HTTPS to github.com plus the release asset SHA-256 digest from the GitHub API. The app and installer are **not Authenticode-signed** and there is no independent signature; Windows may warn about an unknown publisher. Only update from the official `XJungit/ludus` repository.
 - Update checks work anonymously because `XJungit/ludus` is public. The saved token (or `LUDUS_UPDATE_TOKEN`) remains optional for private forks or higher API limits; failed token access falls back to anonymous requests.
@@ -125,7 +129,7 @@ ludus-cli update-check
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2, section 13 summarizes 0.7.3, section 14 summarizes 0.7.4).
+See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2, section 13 summarizes 0.7.3, section 14 summarizes 0.7.4, section 15 summarizes 0.7.5).
 
 ## License and open source
 

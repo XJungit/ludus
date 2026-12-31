@@ -12,8 +12,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "LegalCopyright",
             "Copyright (C) 2026 XJungit and Ludus contributors",
         );
-        res.set("FileVersion", "0.7.4");
-        res.set("ProductVersion", "0.7.4");
+        res.set("FileVersion", "0.7.5");
+        res.set("ProductVersion", "0.7.5");
         res.compile()?;
     }
     println!("cargo:rerun-if-changed=ui/app.slint");

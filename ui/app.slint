@@ -988,7 +988,7 @@ export component AppWindow inherits Window {
                                     Text { text: "分钟检查一次（1–1440）"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                 }
                                     CheckRow { checked <=> root.set-auto-exit; text: "退出世界后自动备份（存档锁释放且静默 3 秒后）"; toggled => { root.set-auto-exit = !root.set-auto-exit; } }
-                                    Text { text: "仅更新已备份过的存档；正在被游戏占用的存档在自动备份时单独跳过；文件无变化时不会产生新快照。"; color: Theme.sublte; font-size: 11px; }
+                                    Text { text: "仅更新已备份过的存档；正在被游戏占用的存档在自动备份时单独跳过；文件无变化时不会产生新快照。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
                                     CheckRow { checked <=> root.set-close-to-tray; text: "关闭窗口时隐藏到托盘（后台继续自动备份；右键托盘图标可退出）"; toggled => { root.set-close-to-tray = !root.set-close-to-tray; } }
                                     Rectangle { height: 1px; background: Theme.border-soft; }
                                     Text { text: "仓库维护"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
@@ -1006,14 +1006,23 @@ export component AppWindow inherits Window {
                                         if root.set-retention-mode == 0 : Text { text: "保留最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                         if root.set-retention-mode == 0 || root.set-retention-mode == 1 : InputBox { width: 60px; box-height: 28px; text <=> root.set-history-keep; }
                                         if root.set-retention-mode == 0 : Text { text: "个快照"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                        if root.set-retention-mode == 1 : Text { text: "天内全部保留，更早每天保留最新一个"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                        if root.set-retention-mode == 2 : Text { text: "日"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 1 : Text { text: "天"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : Text { text: "最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                         if root.set-retention-mode == 2 : InputBox { width: 48px; box-height: 28px; text <=> root.set-retention-daily; }
-                                        if root.set-retention-mode == 2 : Text { text: "周"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : Text { text: "天 ·"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                         if root.set-retention-mode == 2 : InputBox { width: 48px; box-height: 28px; text <=> root.set-retention-weekly; }
-                                        if root.set-retention-mode == 2 : Text { text: "月（GFS 日/周/月）"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : Text { text: "周 ·"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                         if root.set-retention-mode == 2 : InputBox { width: 48px; box-height: 28px; text <=> root.set-retention-monthly; }
+                                        if root.set-retention-mode == 2 : Text { text: "月"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                         if root.set-retention-mode == 3 : Text { text: "保留全部快照，不自动清理"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    }
+                                    if root.set-retention-mode == 1 : Text {
+                                        text: "最近 " + root.set-history-keep + " 天内的全部快照保留；更早的每天保留最新 1 个。";
+                                        color: Theme.muted; font-size: 11px; wrap: word-wrap;
+                                    }
+                                    if root.set-retention-mode == 2 : Text {
+                                        text: "GFS：今天的全部快照保留；最近 " + root.set-retention-daily + " 天每天、最近 " + root.set-retention-weekly + " 周每周、最近 " + root.set-retention-monthly + " 月每月各保留最新 1 个快照（按日历日、ISO 周、自然月计算；周/月填 0 表示跳过该层）。";
+                                        color: Theme.muted; font-size: 11px; wrap: word-wrap;
                                     }
                                     HorizontalLayout {
                                         height: 30px; spacing: 8px; alignment: start;

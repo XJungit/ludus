@@ -21,7 +21,7 @@ if (-not $iscc) { throw "未找到 Inno Setup ISCC.exe，请先安装 Inno Setup
 $iss = Join-Path $root "installer\Ludus.iss"
 & $iscc $iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
-$setup = Join-Path $root "dist\installer\Ludus-Setup-0.7.4.exe"
+$setup = Join-Path $root "dist\installer\Ludus-Setup-0.7.5.exe"
 $portableDir = Join-Path $root "dist\Ludus-Rust"
 New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
 Copy-Item -LiteralPath $exe -Destination $portableDir -Force

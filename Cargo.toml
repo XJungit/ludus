@@ -1,6 +1,6 @@
 [package]
 name = "ludus"
-version = "0.7.4"
+version = "0.7.5"
 edition = "2021"
 build = "build.rs"
 description = "Ludus — game save backup tool (Rust + Slint)"

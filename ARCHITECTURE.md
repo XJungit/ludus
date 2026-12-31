@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.7.4，Rust + Slint）
+# Ludus 架构说明（v0.7.5，Rust + Slint）
 
-> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，0.7.3 连接测试反馈见第 13 节，0.7.4 开源发布见第 14 节，以这六节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，0.7.3 连接测试反馈见第 13 节，0.7.4 开源发布见第 14 节，0.7.5 保留策略界面见第 15 节，以这七节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
 
 ## 1. 分层
 
@@ -127,7 +127,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.4（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.5（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
 ## 9. 0.6.0（P0）实现摘要
 
@@ -213,3 +213,11 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - **CI 加固**：顶层权限改为 `contents: read`；新增 `cargo test --lib`，集成测试串行运行；`build` 与 `release` 拆分，只有 `v*` tag 触发的 release job 拥有 `contents: write`，并通过 `GH_REPO` 指定发布仓库；checkout 不保留凭据；Action 固定到完整提交 SHA；PR 运行支持并发取消。
 - **公开仓库**：`XJungit/ludus` 可见性改为 public，填写描述与主题；启用 secret scanning/push protection、Dependabot 告警与安全更新、私密漏洞报告。更新检查对公开 Release 可匿名访问，`LUDUS_UPDATE_TOKEN` 仅作为私有 fork 或 API 限额的可选覆盖。
 - **验证**：`cargo fmt`、Clippy、单元测试与 10 项集成测试通过；用隔离 `LUDUS_HOME` 的界面测试验证「关于 Ludus · 许可证」对话框；v0.7.4 tag CI 全绿并生成 Release；仓库公开后用匿名 GitHub API、`git ls-remote` 与匿名下载校验安装包和 `.sha256`。
+
+## 15. 0.7.5 保留策略界面说明
+
+- **GFS 控件**：`ui/app.slint` 设置页不再显示含糊的「日 / 周 / 月（GFS 日/周/月）」标签，改为「最近 [日] 天 · [周] 周 · [月] 月」；下方新增随输入值变化的说明：今天的全部快照保留，最近 N 天每天、N 周每周、N 月每月各保留最新 1 个快照（按日历日、ISO 周、自然月计算；周/月填 0 表示跳过该层）。
+- **按天模式**：改为「保留最近 [N] 天」+ 独立说明行「最近 N 天内的全部快照保留；更早的每天保留最新 1 个」，避免原先行内长文案被误读。
+- **裁切修复**：自动备份提示补上 `wrap: word-wrap`，不再被右侧卡片边缘裁掉。
+- **逻辑未变**：`src/retention.rs` 的 GFS 规划器保持原语义（今天全部保留；日/周/月窗口各保留每组最新一个；置顶快照恒保留），现有 `retention_policies_and_protection` 集成测试继续覆盖。
+- **版本与验证**：Cargo.toml、build.rs、build-rust.ps1、installer/Ludus.iss 升级到 0.7.5；README / README.en.md 同步 GFS 说明。用隔离 `LUDUS_HOME` 的界面测试验证 GFS 与按天模式显示；fmt、Clippy、单元与 10 项集成测试通过后打 tag 发布。
