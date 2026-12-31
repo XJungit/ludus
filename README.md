@@ -4,7 +4,7 @@ Ludus 是一个基于 **Git 私有仓库** 的 Windows 游戏存档备份工具�
 
 English overview: [README.en.md](README.en.md).
 
-当前版本：**0.7.2**（Rust + Slint 原生桌面应用 + `ludus-cli` 命令行工具，无 Python 运行时）。0.7.2 新增任务取消：状态栏在后台任务运行时显示「取消任务」，可清除排队任务并让当前任务在安全点停止；取消只发生在扫描/复制/校验等未破坏阶段，不会中断提交/推送或恢复移动，已提交的内容不会被撤回。0.7.1 补强自动更新与根目录接入：更新检查/下载可使用已保存的 GitHub Token（或环境变量 `LUDUS_UPDATE_TOKEN`）访问私有发布仓库 `XJungit/ludus` 的 Release；支持把游戏根目录、`.minecraft`、启动器实例、`saves` 或存档文件夹拖入主窗口加入根目录列表（确认后点击保存设置生效）。0.7.0 是 P1「接入与可维护性」版本：通用 Git 远端与 GitHub 私有仓库一键创建、无头 CLI（`status/list/scan/backup/snapshots/restore/verify/prune/gc/test/diagnostics/repo-create/update-check`，支持 `--json`）、快照文件级对比、脱敏诊断导出、基于 GitHub Release 资产 SHA-256 的应用内更新、便携模式、卸载时询问是否删除应用数据、自动发现更多启动器。0.6.0 是 P0「备份可靠性与性能」版本：逐文件 SHA-256 扫描缓存与 v3 指纹（24 小时深度重读兜底）、`session.lock` 探测与退出世界后自动备份（静默 3 秒、最多等 45 秒、失败 1 分钟后重试）、文件监听与定时兜底、复制读回校验与逐文件清单、恢复前校验、备份前预检、GFS/按天/固定/全部保留策略、置顶保护与清理预览、本地空间回收。0.5.x 完成：增量复制/跳过未变化存档、单实例保护、历史清理与仓库瘦身、后台扫描、内容指纹、CI 发布自动化、发布体积调优、新图标与侧边栏界面重设计。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
+当前版本：**0.7.3**（Rust + Slint 原生桌面应用 + `ludus-cli` 命令行工具，无 Python 运行时）。0.7.3 修复「测试连接」无可见反馈的问题：成功时弹出「连接成功」对话框（显示仓库、分支、远端 HEAD 或提示远端为空），并在设置页凭据区域保留一行连接结果；失败时弹出「连接失败」对话框并在卡片内显示失败原因。此前成功结果只写入概览页的同步日志，设置页看不到。0.7.2 新增任务取消：状态栏在后台任务运行时显示「取消任务」，可清除排队任务并让当前任务在安全点停止；取消只发生在扫描/复制/校验等未破坏阶段，不会中断提交/推送或恢复移动，已提交的内容不会被撤回。0.7.1 补强自动更新与根目录接入：更新检查/下载可使用已保存的 GitHub Token（或环境变量 `LUDUS_UPDATE_TOKEN`）访问私有发布仓库 `XJungit/ludus` 的 Release；支持把游戏根目录、`.minecraft`、启动器实例、`saves` 或存档文件夹拖入主窗口加入根目录列表（确认后点击保存设置生效）。0.7.0 是 P1「接入与可维护性」版本：通用 Git 远端与 GitHub 私有仓库一键创建、无头 CLI（`status/list/scan/backup/snapshots/restore/verify/prune/gc/test/diagnostics/repo-create/update-check`，支持 `--json`）、快照文件级对比、脱敏诊断导出、基于 GitHub Release 资产 SHA-256 的应用内更新、便携模式、卸载时询问是否删除应用数据、自动发现更多启动器。0.6.0 是 P0「备份可靠性与性能」版本：逐文件 SHA-256 扫描缓存与 v3 指纹（24 小时深度重读兜底）、`session.lock` 探测与退出世界后自动备份（静默 3 秒、最多等 45 秒、失败 1 分钟后重试）、文件监听与定时兜底、复制读回校验与逐文件清单、恢复前校验、备份前预检、GFS/按天/固定/全部保留策略、置顶保护与清理预览、本地空间回收。0.5.x 完成：增量复制/跳过未变化存档、单实例保护、历史清理与仓库瘦身、后台扫描、内容指纹、CI 发布自动化、发布体积调优、新图标与侧边栏界面重设计。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
 
 ## 特性
 
@@ -15,6 +15,7 @@ English overview: [README.en.md](README.en.md).
 - **脱敏诊断导出（0.7.0）**：设置页「导出诊断」把版本/系统信息、脱敏配置、最近 JSONL 日志和存档统计写到数据目录 `diagnostics/`；不包含 Token、仓库地址、用户目录或存档绝对路径，不自动上传。
 - **应用内更新（0.7.0，0.7.1 增强）**：设置页「检查更新」读取 GitHub 最新 Release，只选择 `Ludus-Setup-*.exe` 安装包；优先用已保存的 GitHub Token 调用 GitHub API（可用 `LUDUS_UPDATE_TOKEN` 单独指定一个能读取发布仓库的 Token），因此可访问私有发布仓库 `XJungit/ludus`；Token 无权限或无效时回退匿名请求，公开仓库可正常读取。API 限流时回退到发布页并读取 `<安装包>.sha256` 校验文件。下载时流式校验 GitHub Release API 公布的 `sha256:` 资产摘要（校验失败会删除文件并拒绝安装），校验通过后由用户确认并静默启动安装器。**当前版本未做 Authenticode 代码签名，也没有 Ed25519 独立签名**；Windows 可能提示未知发布者，请仅从官方仓库 `XJungit/ludus` 更新。
 - **拖放添加根目录（0.7.1）**：把游戏根目录、`.minecraft`、启动器实例目录、`saves` 或存档目录拖到窗口，会自动识别实际游戏根目录并加入设置页列表；必须在设置页点击「保存设置」才会写入配置。启动器实例（含 `.minecraft`）会自动映射到实例内的 `.minecraft`。
+- **测试连接反馈（0.7.3）**：设置页「测试连接」会使用当前表单中尚未保存的仓库/分支/Token 进行连接验证。成功后弹窗显示仓库、分支与远端 HEAD（空仓库则提示首次备份会创建首个提交），并在 Token 状态下方保留「✓ 连接成功：…」；失败时弹窗标题为「连接失败」，卡片内保留「✗ 连接失败：…」，同时提供更明确的错误原因。
 - **任务取消（0.7.2）**：单 worker 任务队列支持协作取消。状态栏显示「取消任务」按钮：排队中的任务立即移除；正在运行的备份/恢复/校验/清理/下载任务在下一个安全检查点返回「已取消」（勾选「退出世界后自动备份」触发的静默任务只写日志）。取消不会在 Git 提交/推送或恢复移动文件夹阶段生效，以保证不留下半提交或半恢复状态；未提交的仓库临时副本会在下次操作时重新同步。
 - **便携模式与卸载（0.7.0）**：在 `Ludus.exe` 同目录创建空文件 `portable.flag`，所有数据改存到同目录 `LudusData\`（`LUDUS_HOME` 仍优先）；安装版卸载完成后会询问是否删除 `%LOCALAPPDATA%\Ludus`，明确说明不会删除游戏存档与远端仓库，默认保留。
 - Git 内容寻址增量备份，每次备份一个 commit；未变化文件不重复上传。
@@ -45,13 +46,13 @@ English overview: [README.en.md](README.en.md).
 
 ### 运行成品
 
-- 安装包：`dist/installer/Ludus-Setup-0.7.2.exe`（Inno Setup，向导可选安装目录，自带卸载器；同时安装 `Ludus.exe` 与 `ludus-cli.exe`）。
+- 安装包：`dist/installer/Ludus-Setup-0.7.3.exe`（Inno Setup，向导可选安装目录，自带卸载器；同时安装 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 默认安装目录：`D:\Software\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
 - 绿色版：`dist/Ludus-Rust/Ludus.exe` 与 `dist/Ludus-Rust/ludus-cli.exe`。
 - 用户端无需安装 Python 或 Rust 运行时；备份功能需要系统 `git.exe`（Git for Windows）。
-- 程序为 `Ludus.exe` 与 `ludus-cli.exe`（0.7.2 体积见下文「发布体积调优」）。
+- 程序为 `Ludus.exe` 与 `ludus-cli.exe`（0.7.3 体积见下文「发布体积调优」）。
 
-### 从源码运行 / 重新构建（Rust 0.7.2）
+### 从源码运行 / 重新构建（Rust 0.7.3）
 
 要求：Windows 10/11 x64、Rust 1.85+（本机验证 rustc/cargo 1.101.0，MSVC 工具链）、Git 2.56+。构建安装包另需 Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）。
 
@@ -63,10 +64,10 @@ cargo test --lib                     # GitHub 版本比较/仓库名解析等单
 cargo run --release                  # 从源码启动 GUI
 cargo run --release --bin ludus-cli -- --help   # 从源码运行 CLI
 cargo build --release                # 生成 target\release\Ludus.exe 与 ludus-cli.exe
-pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.7.2.exe
+pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.7.3.exe
 ```
 
-依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.7.2 版本资源由 `build.rs` 写入；`build.rs` 声明了 `cargo:rerun-if-changed=ui/app.slint`、`assets/app.ico`、`assets/app.png`，任一 UI 或图标变更都会重跑资源嵌入。发布配置使用 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"` 与 strip。
+依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.7.3 版本资源由 `build.rs` 写入；`build.rs` 声明了 `cargo:rerun-if-changed=ui/app.slint`、`assets/app.ico`、`assets/app.png`，任一 UI 或图标变更都会重跑资源嵌入。发布配置使用 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"` 与 strip。
 
 ### CI 与发布自动化
 
@@ -77,7 +78,7 @@ pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\instal
 - `cargo test --test rust_core`（其中包含 CLI 冒烟测试）
 - 安装 Inno Setup 并执行 `build-rust.ps1`，上传 `dist/installer/Ludus-Setup-*.exe` 为构建产物
 
-推送形如 `v0.7.2` 的 tag 时，还会使用 `GITHUB_TOKEN` 自动创建 GitHub Release 并附上安装包（更新检查依赖 Release 资产自动生成的 `sha256:` 摘要）。
+推送形如 `v0.7.3` 的 tag 时，还会使用 `GITHUB_TOKEN` 自动创建 GitHub Release 并附上安装包（更新检查依赖 Release 资产自动生成的 `sha256:` 摘要）。
 
 ### Python 0.3.1 基线（保留）
 
@@ -149,7 +150,7 @@ ludus-cli update-check
 ## 测试
 
 ```powershell
-cargo test --test rust_core            # Rust 0.7.2 核心：兼容性/备份/恢复/冲突/删除云端/DPAPI/缓存/校验/保留策略/对比/诊断脱敏/CLI
+cargo test --test rust_core            # Rust 0.7.3 核心：兼容性/备份/恢复/冲突/删除云端/DPAPI/缓存/校验/保留策略/对比/诊断脱敏/CLI
 cargo test --lib                       # GitHub 版本比较与仓库名解析
 python tests/e2e.py                    # Python 0.3.1 端到端（隔离临时 HOME 与本地 bare remote）
 python tests/test_queue.py             # 快速连续删除两个云端存档：必须全部完成
@@ -186,7 +187,7 @@ python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列
 
 采用 `z` + fat LTO 后：exe 体积较 0.4.2 缩小 28.3%，安装包从 6.48 MB 降到 5.58 MB（-13.9%），启动与内存没有退化。
 
-0.5.1 加入重设计的 Slint 界面与多尺寸新图标后：exe 为 8.59 MB，安装包为 5.71 MB（仍较 0.4.2 小约 27% 与 12%）；0.5.2 为小修补，体积基本不变；0.6.0 加入扫描缓存、校验、文件监听与保留策略后：exe 为 8.81 MB，安装包为 5.76 MB；0.7.0 加入命令行工具、GitHub 客户端（reqwest + native-tls）、更新与诊断后：`Ludus.exe` 为 9.31 MB，`ludus-cli.exe` 为 1.36 MB，安装包为 6.17 MB；0.7.1 加入 Token 更新与拖放根目录后体积基本不变（9.31 / 1.36 / 6.17 MB）；0.7.2 加入任务取消后为 9.32 / 1.37 / 6.17 MB。
+0.5.1 加入重设计的 Slint 界面与多尺寸新图标后：exe 为 8.59 MB，安装包为 5.71 MB（仍较 0.4.2 小约 27% 与 12%）；0.5.2 为小修补，体积基本不变；0.6.0 加入扫描缓存、校验、文件监听与保留策略后：exe 为 8.81 MB，安装包为 5.76 MB；0.7.0 加入命令行工具、GitHub 客户端（reqwest + native-tls）、更新与诊断后：`Ludus.exe` 为 9.31 MB，`ludus-cli.exe` 为 1.36 MB，安装包为 6.17 MB；0.7.1 加入 Token 更新与拖放根目录后体积基本不变（9.31 / 1.36 / 6.17 MB）；0.7.2 加入任务取消后为 9.32 / 1.37 / 6.17 MB；0.7.3 加入连接测试反馈后为 9.33 / 1.37 / 6.17 MB。
 
 ### Python 0.3.1 vs Rust 0.4.0（历史基线）
 
@@ -213,9 +214,9 @@ python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列
 - 备份前会预检剩余空间（存档大小 + 2 GB）；磁盘不足、文件不可读或仓库位于存档目录内部时会中止并给出原因。
 - 清理策略「按天」会保留最近 N 天内全部快照，更早的每天保留最新一个；「GFS」保留今天全部、最近 N 天每日最新、最近 N 周每周最新、最近 N 月每月最新；置顶快照始终保留。
 - 历史清理不保留旧 commit 的单独对象，清理后的提交历史更短；需要保留完整历史的用户请勿使用该功能或先另建仓库归档。
-- 0.7.2 提供 GUI 与 `ludus-cli`；自动更新使用 GitHub HTTPS + Release 资产 SHA-256 摘要校验，但应用尚未做 Authenticode 代码签名，也没有独立 Ed25519 签名。私有发布仓库需要保存能读取 `XJungit/ludus` 的 Token（或 `LUDUS_UPDATE_TOKEN`）；若 Token 无权限，更新检查会给出明确提示。
-- 0.7.2 的界面文案仍为中文，尚未完成中英双语切换（英文概览见 [README.en.md](README.en.md)）；GitHub 之外的 Git 平台需要用户自行创建远端仓库，自动建仓仅支持 GitHub。
-- 0.7.2 的任务取消只能在安全检查点生效：长时间未返回的 Git 传输、fsck 或系统目录移动会等待当前步骤完成；不会强行终止子进程。
+- 0.7.3 提供 GUI 与 `ludus-cli`；自动更新使用 GitHub HTTPS + Release 资产 SHA-256 摘要校验，但应用尚未做 Authenticode 代码签名，也没有独立 Ed25519 签名。私有发布仓库需要保存能读取 `XJungit/ludus` 的 Token（或 `LUDUS_UPDATE_TOKEN`）；若 Token 无权限，更新检查会给出明确提示。
+- 0.7.3 的界面文案仍为中文，尚未完成中英双语切换（英文概览见 [README.en.md](README.en.md)）；GitHub 之外的 Git 平台需要用户自行创建远端仓库，自动建仓仅支持 GitHub。
+- 0.7.3 的任务取消只能在安全检查点生效：长时间未返回的 Git 传输、fsck 或系统目录移动会等待当前步骤完成；不会强行终止子进程。
 - 历史清理会重写提交历史，请先阅读上文说明；取消任务不能撤回已经完成的提交或推送。
 - 目前只支持 Minecraft Java 世界的存档发现与进程检测；其他游戏支持属于后续扩展范围。
 

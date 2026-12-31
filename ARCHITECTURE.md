@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.7.2，Rust + Slint）
+# Ludus 架构说明（v0.7.3，Rust + Slint）
 
-> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，以这四节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，0.7.3 连接测试反馈见第 13 节，以这五节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
 
 ## 1. 分层
 
@@ -127,7 +127,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.2（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.3（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
 ## 9. 0.6.0（P0）实现摘要
 
@@ -195,3 +195,11 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - **取消时机约束**：所有检查点都放在会破坏一致性的阶段之前（Git commit/push、restore 移动文件夹、prune 推送等之后不再检查），因此取消不会留下半提交或半恢复。已在执行且无法协作中断的 Git 传输/fsck、目录移动会等当前步骤完成。
 - **测试**：`tests/rust_core.rs` 新增 `cancellation_stops_before_mutation_and_can_be_cleared`：置位取消标记时备份在远端无任何提交、复制在首个条目返回 `已取消`、清除标记后同一作用域备份成功。安装版/调试版界面已实测：大存档备份中点击「取消任务」弹出「任务已取消」，日志记录「已取消：备份全部（2 个存档）」，远端仓库未被修改；随后再次备份成功。
 - **版本与文档**：Cargo.toml、build.rs、build-rust.ps1、installer/Ludus.iss 升级到 0.7.2；README / README.en.md 增加任务取消说明与限制；仍未完成中英双语界面切换。
+
+## 13. 0.7.3 连接测试反馈修复
+
+- **问题**：`Outcome::TestConnection` 原先只调用 `append_log` 写入概览页的同步日志，设置页不显示日志；连接成功时界面没有任何可见反馈，用户无法判断是否连通。失败时虽然会弹「操作失败」弹窗，但设置页也没有保留结果。
+- **修复**：`src/ui.rs` 的 `Outcome::TestConnection(Some(head))` 弹出「连接成功」对话框，内容包含仓库、分支、远端 HEAD，并提示保存后可备份；空仓库则提示首次备份会创建首个提交。`Outcome::TestConnection(None)` 同样弹窗。设置页新增 `connection-status` 属性（`ui/app.slint`），在 Token 状态下方显示「正在测试连接...」「✓ 连接成功：…」或「✗ 连接失败：…」并保留到下次保存设置/重新加载表单。
+- **失败反馈**：`handle_done` 的错误分支对 `测试连接` 额外写入 `connection-status`；最终弹窗标题改为「连接失败」（其他任务仍为「操作失败」）。
+- **测试**：隔离临时 `LUDUS_HOME` + 本地 bare remote 实测：空仓库连接成功弹窗显示仓库/分支/远端为空且卡片保留状态；将配置改为不存在的仓库后弹「连接失败」并显示 git fetch 错误、卡片显示「✗ 连接失败：…」。由于本机已有用户正在运行的 Ludus，测试时临时将 debug 构建的互斥量改为 `Local\Ludus.TestOnly`，验证后已恢复 `Local\Ludus.App`；未关闭用户实例。
+- **版本**：Cargo.toml、build.rs、build-rust.ps1、installer/Ludus.iss 升级到 0.7.3；README / README.en.md 同步说明。

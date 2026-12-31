@@ -2,9 +2,13 @@
 
 [中文说明](README.md)
 
-Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.2** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
+Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.3** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
 
 ## Highlights
+
+### 0.7.3 (connection test feedback)
+- **Test connection** now gives visible feedback. On success a dialog shows the repository, branch, and remote HEAD (or that the remote is empty), and a persistent status line remains in the Settings credentials card. On failure the dialog title is “连接失败” and the card shows the failure reason. Previously a successful test only appended a line to the Overview log, so nothing appeared on the Settings page.
+- The test uses the current unsaved form values for repository, branch, and token, so it can validate a configuration before saving.
 
 ### 0.7.2 (task cancellation)
 - The status bar shows a **Cancel task** button while a background task is running. Queued tasks are removed immediately; the running backup/restore/verify/prune/download task stops at the next safe checkpoint and reports “任务已取消”.
@@ -31,7 +35,7 @@ Ludus backs up Minecraft Java Edition worlds to a private Git repository and res
 
 ## Install and build
 
-- Installer: `dist/installer/Ludus-Setup-0.7.2.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
+- Installer: `dist/installer/Ludus-Setup-0.7.3.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
 - Portable folder: `dist/Ludus-Rust/Ludus.exe` and `dist/Ludus-Rust/ludus-cli.exe`.
 - Requirements: Windows 10/11 x64 and Git for Windows (`git.exe` on PATH). No Python runtime is needed. Building requires Rust 1.85+ (verified with 1.101.0, MSVC), Inno Setup 6.7+ for the installer.
 
@@ -98,7 +102,7 @@ ludus-cli update-check
 - Uninstalling the installed build asks whether to delete `%LOCALAPPDATA%\Ludus` (default: keep). It never deletes game saves or remote repositories. Portable `LudusData\` is not touched by the uninstaller.
 - Version 0.6.0 migrated `v2:` fingerprints to `v3:`; upgrades preserve configuration, state, and repository layout. Deleted files in a world are removed from the repository mirror on the next backup.
 
-## Security and limitations (0.7.2)
+## Security and limitations (0.7.3)
 
 - Automatic updates rely on HTTPS to github.com plus the release asset SHA-256 digest from the GitHub API. The app and installer are **not Authenticode-signed** and there is no independent signature; Windows may warn about an unknown publisher. Only update from the official `XJungit/ludus` repository.
 - Update checks use the saved GitHub token when available. Because `XJungit/ludus` is private, the token (or `LUDUS_UPDATE_TOKEN`) must be able to read that repository; otherwise the app reports a clear permission error, while public release repositories still work anonymously.
@@ -115,4 +119,4 @@ ludus-cli update-check
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2).
+See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2, section 13 summarizes 0.7.3).

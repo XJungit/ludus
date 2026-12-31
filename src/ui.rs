@@ -396,6 +396,10 @@ fn handle_done(rt: &Rc<Runtime>, done: DoneMsg) {
                     schedule_auto_after(rt, Duration::from_secs(minutes * 60));
                 }
             }
+            if done_label == "测试连接" {
+                rt.ui
+                    .set_connection_status(format!("✗ 连接失败：{err}").into());
+            }
             match &done.after {
                 After::CloudList => {
                     rt.ui.set_cloud_loading(false);
@@ -432,6 +436,8 @@ fn handle_done(rt: &Rc<Runtime>, done: DoneMsg) {
                 );
             } else if done.quiet {
                 append_log(rt, &format!("后台任务失败：{err}"));
+            } else if done_label == "测试连接" {
+                show_info(rt, "连接失败", &err);
             } else {
                 show_info(rt, "操作失败", &err);
             }
@@ -537,8 +543,34 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
             }
         }
         Outcome::TestConnection(head) => match head {
-            Some(h) => append_log(rt, &format!("测试连接成功，远端 HEAD：{}", short_sha(&h))),
-            None => append_log(rt, "测试连接成功，远端仓库为空"),
+            Some(h) => {
+                let repo = rt.ui.get_set_repo().trim().to_string();
+                let branch = rt.ui.get_set_branch().trim().to_string();
+                let short = short_sha(&h);
+                let log_msg = format!("测试连接成功，远端 HEAD：{short}");
+                append_log(rt, &log_msg);
+                rt.ui.set_connection_status(
+                    format!("✓ 连接成功：{repo}（分支 {branch}，远端 HEAD {short}）").into(),
+                );
+                show_info(
+                    rt,
+                    "连接成功",
+                    &format!("已成功连接 Git 仓库。\n\n仓库：{repo}\n分支：{branch}\n远端 HEAD：{h}\n\n可以点击「保存设置」后再开始备份。"),
+                );
+            }
+            None => {
+                let repo = rt.ui.get_set_repo().trim().to_string();
+                let branch = rt.ui.get_set_branch().trim().to_string();
+                append_log(rt, "测试连接成功，远端仓库为空");
+                rt.ui.set_connection_status(
+                    format!("✓ 连接成功：{repo}（分支 {branch}，远端仓库为空）").into(),
+                );
+                show_info(
+                    rt,
+                    "连接成功",
+                    &format!("已成功连接 Git 仓库（远端当前为空）。\n\n仓库：{repo}\n分支：{branch}\n\n首次备份会创建首个提交。"),
+                );
+            }
         },
         Outcome::Scan(scans) => {
             rt.scan_running.set(false);
@@ -1627,6 +1659,7 @@ fn supervise_exit_backups(rt: &Rc<Runtime>) {
 
 fn load_settings_form(rt: &Runtime) {
     let cfg = rt.svc.get_config();
+    rt.ui.set_connection_status("".into());
     rt.ui.set_set_repo(cfg.repo.clone().into());
     rt.ui.set_set_branch(cfg.branch.clone().into());
     rt.ui.set_set_token("".into());
@@ -2297,6 +2330,8 @@ fn test_connection(rt: &Rc<Runtime>) {
         show_info(rt, "正在执行", "请等待当前任务完成后再测试连接。");
         return;
     }
+    rt.ui.set_connection_status("正在测试连接...".into());
+    append_log(rt, "测试连接：正在检查仓库...");
     let mut cfg = rt.svc.get_config();
     cfg.repo = rt.ui.get_set_repo().trim().to_string();
     let branch = rt.ui.get_set_branch().trim().to_string();

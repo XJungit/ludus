@@ -300,6 +300,7 @@ export component AppWindow inherits Window {
     in-out property <string> set-retention-monthly: "12";
     in-out property <bool> set-close-to-tray: true;
     in-out property <string> set-token-status: "Token 状态：<none>";
+    in-out property <string> connection-status: "";
     in-out property <string> repo-size-text: "仓库大小：—";
     in-out property <string> set-history-keep: "20";
 
@@ -914,6 +915,7 @@ export component AppWindow inherits Window {
                                     Text { text: "GitHub Token（仅 GitHub 使用；留空保持现有 Token。其他平台请用 Git 凭据管理器或 SSH）"; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                                     InputBox { text <=> root.set-token; placeholder: "留空保持现有 Token"; password: true; }
                                     Text { text: root.set-token-status; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                                    if root.connection-status != "" : Text { text: root.connection-status; color: Theme.text-2; font-size: 11.5px; wrap: word-wrap; }
                                     Rectangle { vertical-stretch: 1; background: transparent; }
                                     Rectangle { height: 1px; background: Theme.border-soft; }
                                     HorizontalLayout {
