@@ -352,6 +352,7 @@ export component AppWindow inherits Window {
     callback can-drop-files(data-transfer) -> bool;
     callback drop-files(data-transfer);
     callback cancel-task();
+    callback show-about();
     callback dialog-confirm();
     callback dialog-cancel();
 
@@ -422,7 +423,7 @@ export component AppWindow inherits Window {
                 Rectangle { vertical-stretch: 1; background: transparent; }
                 // repo box + tray button (fixed block, bottom-anchored by the flexible spacer above)
                 Rectangle {
-                    height: 112px;
+                    height: 146px;
                     background: transparent;
                     Text {
                         x: 14px;
@@ -462,6 +463,14 @@ export component AppWindow inherits Window {
                         height: 34px;
                         text: "隐藏到托盘";
                         clicked => { root.hide-to-tray(); }
+                    }
+                    ActionButton {
+                        x: 14px;
+                        y: 104px;
+                        width: 196px;
+                        height: 34px;
+                        text: "关于 Ludus · 许可证";
+                        clicked => { root.show-about(); }
                     }
                 }
             }
@@ -1068,7 +1077,7 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: max(80px, (parent.height - self.height) / 2);
             width: min(620px, parent.width - 80px);
-            height: root.dialog-show-input ? 430px : 310px;
+            height: root.dialog-show-input ? 430px : 350px;
             border-radius: 16px;
             background: Theme.panel-2;
             border-width: 1px;
@@ -1079,7 +1088,7 @@ export component AppWindow inherits Window {
                 spacing: 10px;
                 Text { height: 32px; text: root.dialog-title; color: Theme.text; font-size: 18px; font-weight: 600; vertical-alignment: center; overflow: elide; }
                 Rectangle { height: 1px; background: Theme.border-soft; }
-                Text { height: root.dialog-show-input ? 190px : 150px; text: root.dialog-message; color: Theme.text-2; font-size: 13px; wrap: word-wrap; overflow: clip; }
+                Text { height: 190px; text: root.dialog-message; color: Theme.text-2; font-size: 13px; wrap: word-wrap; overflow: clip; }
                 if root.dialog-show-input : InputBox { text <=> root.dialog-input; placeholder: "请输入存档名称以确认"; }
                 if root.dialog-error != "" : Text { height: 20px; text: root.dialog-error; color: Theme.danger; font-size: 12px; overflow: elide; }
                 HorizontalLayout {

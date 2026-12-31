@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.7.3，Rust + Slint）
+# Ludus 架构说明（v0.7.4，Rust + Slint）
 
-> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，0.7.3 连接测试反馈见第 13 节，以这五节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，0.7.3 连接测试反馈见第 13 节，0.7.4 开源发布见第 14 节，以这六节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
 
 ## 1. 分层
 
@@ -127,7 +127,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.3（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.4（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
 ## 9. 0.6.0（P0）实现摘要
 
@@ -175,7 +175,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ### 版本、测试与限制
 - `Cargo.toml`、`build.rs`、`build-rust.ps1`、`installer/Ludus.iss` 版本 0.7.0；新增 `reqwest = { version = "0.12", default-features = false, features = ["blocking","json","native-tls"] }` 与 `[[bin]] ludus-cli`。
 - `tests/rust_core.rs` 共 9 项：新增 `snapshot_diff_and_diagnostics_redaction`（文件级 diff、排除清单、诊断脱敏含转义路径与 JSON 字段）与 `cli_status_json_and_usage_errors`（`--json status`、退出码 2）；`src/github.rs` 内 2 个单元测试（版本比较含预发布、仓库名解析）。CI 的 `cargo test --test rust_core` 会自动构建并测试 `ludus-cli`。
-- 已知限制：未实现完整中英双语界面、任务取消、拖放根目录；自动更新未做 Authenticode 代码签名和独立 Ed25519 签名，仅依赖 HTTPS + GitHub Release 资产 SHA-256 摘要；自动建仓仅支持 GitHub；Windows 安装包仍使用中文向导。发布仓库 `XJungit/ludus` 目前为私有，0.7.0 的更新检查为匿名请求，无法读取私有仓库 Release；需要将发布仓库设为公开，或后续加入专用更新凭据。
+- 已知限制：未实现完整中英双语界面、任务取消、拖放根目录；自动更新未做 Authenticode 代码签名和独立 Ed25519 签名，仅依赖 HTTPS + GitHub Release 资产 SHA-256 摘要；自动建仓仅支持 GitHub；Windows 安装包仍使用中文向导。发布仓库 `XJungit/ludus` 在 0.7.0/0.7.1 时为私有（0.7.4 起已公开），0.7.0 的更新检查为匿名请求，无法读取私有仓库 Release；需要将发布仓库设为公开，或后续加入专用更新凭据。
 
 ## 11. 0.7.1 补强摘要
 
@@ -203,3 +203,13 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - **失败反馈**：`handle_done` 的错误分支对 `测试连接` 额外写入 `connection-status`；最终弹窗标题改为「连接失败」（其他任务仍为「操作失败」）。
 - **测试**：隔离临时 `LUDUS_HOME` + 本地 bare remote 实测：空仓库连接成功弹窗显示仓库/分支/远端为空且卡片保留状态；将配置改为不存在的仓库后弹「连接失败」并显示 git fetch 错误、卡片显示「✗ 连接失败：…」。由于本机已有用户正在运行的 Ludus，测试时临时将 debug 构建的互斥量改为 `Local\Ludus.TestOnly`，验证后已恢复 `Local\Ludus.App`；未关闭用户实例。
 - **版本**：Cargo.toml、build.rs、build-rust.ps1、installer/Ludus.iss 升级到 0.7.3；README / README.en.md 同步说明。
+
+## 14. 0.7.4 开源发布准备
+
+- **许可证**：项目代码以 GPL-3.0-only 发布；`LICENSE` 为 GNU GPLv3 全文；`Cargo.toml` 增加 `license = "GPL-3.0-only"` 与 `repository`。Slint 1.19.1 选择其 GPL-3.0-only 选项（其余直接/间接依赖为 MIT、Apache-2.0、BSD、ISC、Zlib 等宽松许可）；`THIRD_PARTY_NOTICES.md` 列出 Cargo.lock 中 589 个依赖的版本、许可证表达式与仓库链接，并注明 Inno Setup 简体中文翻译（MIT）与 Minecraft 商标声明。
+- **GPLv3 交互界面法律声明**：侧栏新增「关于 Ludus · 许可证」按钮（Slint 回调 `show-about`、`show_about()`），对话框显示版本、版权（2026 XJungit 与 Ludus 贡献者）、无担保声明、GPLv3 说明及许可证/源码链接；安装包和绿色版附带 `LICENSE.txt` 与 `THIRD_PARTY_NOTICES.md`。Windows 版本资源增加 `LegalCopyright`。
+- **安装器**：`DefaultDirName` 从个人路径改为 `{autopf}\Ludus`；增加 `LicenseFile` 许可页、发布/支持/更新网址与版权版本资源；Python 基线安装器同步移除个人路径并附带许可证文件。
+- **开源文档**：新增 `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`（Contributor Covenant 2.1）、Issue 表单、PR 模板与 Dependabot 配置（Cargo、GitHub Actions 每周检查）。
+- **CI 加固**：顶层权限改为 `contents: read`；新增 `cargo test --lib`，集成测试串行运行；`build` 与 `release` 拆分，只有 `v*` tag 触发的 release job 拥有 `contents: write`，并通过 `GH_REPO` 指定发布仓库；checkout 不保留凭据；Action 固定到完整提交 SHA；PR 运行支持并发取消。
+- **公开仓库**：`XJungit/ludus` 可见性改为 public，填写描述与主题；启用 secret scanning/push protection、Dependabot 告警与安全更新、私密漏洞报告。更新检查对公开 Release 可匿名访问，`LUDUS_UPDATE_TOKEN` 仅作为私有 fork 或 API 限额的可选覆盖。
+- **验证**：`cargo fmt`、Clippy、单元测试与 10 项集成测试通过；用隔离 `LUDUS_HOME` 的界面测试验证「关于 Ludus · 许可证」对话框；v0.7.4 tag CI 全绿并生成 Release；仓库公开后用匿名 GitHub API、`git ls-remote` 与匿名下载校验安装包和 `.sha256`。

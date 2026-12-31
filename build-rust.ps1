@@ -21,11 +21,13 @@ if (-not $iscc) { throw "未找到 Inno Setup ISCC.exe，请先安装 Inno Setup
 $iss = Join-Path $root "installer\Ludus.iss"
 & $iscc $iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
-$setup = Join-Path $root "dist\installer\Ludus-Setup-0.7.3.exe"
+$setup = Join-Path $root "dist\installer\Ludus-Setup-0.7.4.exe"
 $portableDir = Join-Path $root "dist\Ludus-Rust"
 New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
 Copy-Item -LiteralPath $exe -Destination $portableDir -Force
 Copy-Item -LiteralPath $cli -Destination $portableDir -Force
+Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $portableDir -Force
+Copy-Item -LiteralPath (Join-Path $root "THIRD_PARTY_NOTICES.md") -Destination $portableDir -Force
 "构建完成：$exe"
 "命令行工具：$cli"
 "安装包：$setup"

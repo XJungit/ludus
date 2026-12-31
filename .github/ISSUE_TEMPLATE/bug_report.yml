@@ -1,0 +1,68 @@
+name: 缺陷报告
+description: 报告可复现的 Bug（请先搜索已有 Issue）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请勿粘贴 Token、密码、真实存档路径或私有仓库地址。安全漏洞请使用仓库 Security 页的私密报告。
+  - type: input
+    id: version
+    attributes:
+      label: Ludus 版本
+      placeholder: "例如 0.7.4（可在「关于 Ludus」或 ludus-cli --version 查看）"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows 与 Git 版本
+      placeholder: "Windows 11 26200；git --version"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true
+  - type: dropdown
+    id: remote
+    attributes:
+      label: 远端类型
+      options:
+        - GitHub
+        - GitLab / Gitea / 自建 Git
+        - 本地 bare 仓库
+        - 其他 / 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏后的日志或诊断
+      description: 可在设置页导出诊断。提交前请确认不含 Token、私有仓库地址或真实存档数据。
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索过现有 Issue，并确认内容不含 Token、密码或真实存档数据
+          required: true

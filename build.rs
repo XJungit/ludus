@@ -8,8 +8,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         res.set("CompanyName", "Ludus");
         res.set("OriginalFilename", "Ludus.exe");
         res.set("InternalName", "Ludus");
-        res.set("FileVersion", "0.7.3");
-        res.set("ProductVersion", "0.7.3");
+        res.set(
+            "LegalCopyright",
+            "Copyright (C) 2026 XJungit and Ludus contributors",
+        );
+        res.set("FileVersion", "0.7.4");
+        res.set("ProductVersion", "0.7.4");
         res.compile()?;
     }
     println!("cargo:rerun-if-changed=ui/app.slint");

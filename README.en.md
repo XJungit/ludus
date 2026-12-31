@@ -2,9 +2,15 @@
 
 [中文说明](README.md)
 
-Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.3** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
+Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.4** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. Ludus is open source under **GPL-3.0-only** (see [LICENSE](LICENSE)). GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
 
 ## Highlights
+
+### 0.7.4 (open source)
+- Released under **GPL-3.0-only**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- New **关于 Ludus · 许可证** (About Ludus · License) button in the sidebar shows the copyright notice, no-warranty statement, and links to the license and source code. Installers and portable builds include `LICENSE.txt` and `THIRD_PARTY_NOTICES.md`.
+- The release repository `XJungit/ludus` is public; update checks work anonymously. Tokens remain optional for private forks and higher API limits.
+- CI defaults to read-only permissions, uses SHA-pinned actions, runs unit tests in addition to integration tests, and only a tag-triggered release job receives write permission.
 
 ### 0.7.3 (connection test feedback)
 - **Test connection** now gives visible feedback. On success a dialog shows the repository, branch, and remote HEAD (or that the remote is empty), and a persistent status line remains in the Settings credentials card. On failure the dialog title is “连接失败” and the card shows the failure reason. Previously a successful test only appended a line to the Overview log, so nothing appeared on the Settings page.
@@ -15,7 +21,7 @@ Ludus backs up Minecraft Java Edition worlds to a private Git repository and res
 - Cancellation is cooperative and only occurs before mutating phases: it never interrupts a Git commit/push or the folder move of a restore. Already committed/pushed work is not rolled back; uncommitted working-tree copies are resynced on the next run. Git transfers or fsck calls that are already executing finish before the cancel takes effect.
 
 ### 0.7.1 (update and drag-and-drop polish)
-- Update checks and downloads can authenticate with the saved GitHub token, or with a dedicated token in the `LUDUS_UPDATE_TOKEN` environment variable. This lets the app read releases of the private `XJungit/ludus` repository when the token has access; public release repositories still work anonymously. Failed token access falls back to anonymous requests.
+- Update checks and downloads can authenticate with the saved GitHub token, or with a dedicated token in the `LUDUS_UPDATE_TOKEN` environment variable. At that time the release repository was private; as of 0.7.4 `XJungit/ludus` is public and update checks work anonymously. Failed token access falls back to anonymous requests.
 - Drag game folders onto the main window to add roots: `.minecraft`, a game root, a launcher instance folder, a `saves` folder, or a world folder. The resolved root is added to the Settings list and becomes active after saving settings. Instance folders are mapped to their inner `.minecraft` directory.
 
 ### 0.7.0 (P1 — access and maintainability)
@@ -35,8 +41,8 @@ Ludus backs up Minecraft Java Edition worlds to a private Git repository and res
 
 ## Install and build
 
-- Installer: `dist/installer/Ludus-Setup-0.7.3.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
-- Portable folder: `dist/Ludus-Rust/Ludus.exe` and `dist/Ludus-Rust/ludus-cli.exe`.
+- Installer: `dist/installer/Ludus-Setup-0.7.4.exe` (Inno Setup; shows the GPLv3 license page; installs `Ludus.exe`, `ludus-cli.exe`, `LICENSE.txt`, and `THIRD_PARTY_NOTICES.md`).
+- Portable folder: `dist/Ludus-Rust/Ludus.exe`, `dist/Ludus-Rust/ludus-cli.exe`, plus `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 - Requirements: Windows 10/11 x64 and Git for Windows (`git.exe` on PATH). No Python runtime is needed. Building requires Rust 1.85+ (verified with 1.101.0, MSVC), Inno Setup 6.7+ for the installer.
 
 ```powershell
@@ -48,7 +54,7 @@ cargo build --release
 pwsh .\build-rust.ps1
 ```
 
-CI (`.github/workflows/ci.yml`) runs formatting, Clippy, Rust core tests, builds the installer, and publishes a GitHub Release with the installer asset for `v*` tags.
+CI (`.github/workflows/ci.yml`) runs formatting, Clippy, unit tests, and the Rust core integration tests, then builds the installer. Workflow permissions default to read-only `contents: read` and actions are pinned to full commit SHAs. A separate release job, triggered only by `v*` tags, receives `contents: write` and publishes the GitHub Release with the installer and its `.sha256` file.
 
 ## GUI quick start
 
@@ -91,7 +97,7 @@ ludus-cli update-check
 - `backup` defaults to all local worlds; it refuses worlds whose `session.lock` is in use unless `--force` is passed (which also skips the running-game check).
 - `prune` is preview-only unless `--apply` is given. `--mode/--keep/--daily/--weekly/--monthly` override the saved policy for that invocation. Both preview and apply require local and remote history to be in sync.
 - `verify` exits 1 when verification fails. `diagnostics` writes a redacted JSON file locally and never uploads it.
-- `update-check` uses the saved GitHub token for API access; set `LUDUS_UPDATE_TOKEN` to a token that can read the release repository to override it (useful when the backup token is scoped only to a backup repository).
+- `update-check` works anonymously because `XJungit/ludus` is public. It can still use the saved GitHub token, or `LUDUS_UPDATE_TOKEN` to override it, for private forks or higher API rate limits.
 
 ## Data and portable mode
 
@@ -102,10 +108,10 @@ ludus-cli update-check
 - Uninstalling the installed build asks whether to delete `%LOCALAPPDATA%\Ludus` (default: keep). It never deletes game saves or remote repositories. Portable `LudusData\` is not touched by the uninstaller.
 - Version 0.6.0 migrated `v2:` fingerprints to `v3:`; upgrades preserve configuration, state, and repository layout. Deleted files in a world are removed from the repository mirror on the next backup.
 
-## Security and limitations (0.7.3)
+## Security and limitations (0.7.4)
 
 - Automatic updates rely on HTTPS to github.com plus the release asset SHA-256 digest from the GitHub API. The app and installer are **not Authenticode-signed** and there is no independent signature; Windows may warn about an unknown publisher. Only update from the official `XJungit/ludus` repository.
-- Update checks use the saved GitHub token when available. Because `XJungit/ludus` is private, the token (or `LUDUS_UPDATE_TOKEN`) must be able to read that repository; otherwise the app reports a clear permission error, while public release repositories still work anonymously.
+- Update checks work anonymously because `XJungit/ludus` is public. The saved token (or `LUDUS_UPDATE_TOKEN`) remains optional for private forks or higher API limits; failed token access falls back to anonymous requests.
 - Interface text is Simplified Chinese only; there is no English UI switch yet.
 - Task cancellation is cooperative and takes effect only at safe checkpoints; an in-flight Git transfer, fsck, or directory move waits for the current step to finish and child processes are not force-killed.
 - Minecraft Java Edition worlds are supported (official launcher, PCL2/HMCL version isolation, Prism, MultiMC, Modrinth App, ATLauncher, CurseForge layouts); other games are not yet supported.
@@ -119,4 +125,14 @@ ludus-cli update-check
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2, section 13 summarizes 0.7.3).
+See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2, section 13 summarizes 0.7.3, section 14 summarizes 0.7.4).
+
+## License and open source
+
+Ludus is released under the **GNU General Public License v3.0 only (GPL-3.0-only)**; see [LICENSE](LICENSE).
+
+- You may use, study, modify, and redistribute Ludus. If you distribute modified versions or binaries, GPLv3 requires providing the corresponding source, preserving copyright and license notices, and adding no further restrictions.
+- The program comes with no warranty; see GPLv3 sections 15–17. The in-app **关于 Ludus · 许可证** dialog shows the copyright notice, no-warranty statement, and how to obtain the license.
+- Third-party dependencies (including Slint 1.19.1, used under its GPL-3.0-only option) and asset credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before contributing; report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- Repository: https://github.com/XJungit/ludus . Ludus is an independent project and is not affiliated with Mojang Studios, Microsoft, GitHub, or the Slint developers. Minecraft is a trademark of Mojang Studios.

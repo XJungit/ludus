@@ -1,6 +1,6 @@
 ; Inno Setup installer for Ludus (Rust + Slint native build)
 #define MyAppName "Ludus"
-#define MyAppVersion "0.7.3"
+#define MyAppVersion "0.7.4"
 #define MyAppPublisher "Ludus"
 #define MyAppExeName "Ludus.exe"
 #define MyAppDir "..\target\release"
@@ -11,7 +11,10 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName=D:\Software\Ludus
+AppPublisherURL=https://github.com/XJungit/ludus
+AppSupportURL=https://github.com/XJungit/ludus/issues
+AppUpdatesURL=https://github.com/XJungit/ludus/releases
+DefaultDirName={autopf}\Ludus
 DefaultGroupName={#MyAppName}
 DisableDirPage=no
 DisableProgramGroupPage=yes
@@ -35,7 +38,9 @@ VersionInfoVersion={#MyAppVersion}.0
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
 VersionInfoCompany={#MyAppPublisher}
+VersionInfoCopyright=Copyright (C) 2026 XJungit and Ludus contributors
 SetupLogging=yes
+LicenseFile=..\LICENSE
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -46,6 +51,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#MyAppDir}\Ludus.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyAppDir}\ludus-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.md"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"

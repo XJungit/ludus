@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题 / 漏洞报告
+    url: https://github.com/XJungit/ludus/security/advisories/new
+    about: 请勿公开提交安全漏洞；使用 GitHub 私密漏洞报告。
+  - name: 贡献指南
+    url: https://github.com/XJungit/ludus/blob/main/CONTRIBUTING.md
+    about: 开发环境、构建测试与提交 PR 的说明。

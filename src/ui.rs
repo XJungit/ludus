@@ -293,6 +293,14 @@ fn show_info(rt: &Runtime, title: &str, message: &str) {
     rt.ui.set_dialog_visible(true);
 }
 
+fn show_about(rt: &Runtime) {
+    let message = format!(
+        "Ludus {} · GPL-3.0-only\n版权所有 © 2026 XJungit 与 Ludus 贡献者\n\n本程序是自由软件，按 GNU GPL v3 发布，不提供任何担保；可依 GPLv3 复制、修改和再分发。\n许可证全文：程序目录的 LICENSE 或 LICENSE.txt\nhttps://github.com/XJungit/ludus/blob/main/LICENSE\n源代码：https://github.com/XJungit/ludus\n\nMinecraft 是 Mojang Studios 的商标，本项目与其无关。",
+        config::app_version()
+    );
+    show_info(rt, "关于 Ludus", &message);
+}
+
 fn show_confirm(
     rt: &Runtime,
     title: &str,
@@ -1841,6 +1849,12 @@ fn cancel_current_task(rt: &Rc<Runtime>) {
 fn wire_callbacks(rt: &Rc<Runtime>) {
     let ui = rt.ui.clone();
 
+    {
+        let rt = rt.clone();
+        ui.on_show_about(move || {
+            show_about(&rt);
+        });
+    }
     {
         let rt = rt.clone();
         ui.on_cancel_task(move || {
