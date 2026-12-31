@@ -1,6 +1,7 @@
 use crate::model::Snapshot;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use serde::Serialize;
 use std::fs;
 use std::io::Cursor;
 #[cfg(windows)]
@@ -122,6 +123,12 @@ pub struct CommitTime {
     pub sha: String,
     pub epoch: i64,
     pub subject: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DiffEntry {
+    pub status: String,
+    pub path: String,
 }
 
 #[derive(Clone, Debug)]
@@ -567,6 +574,66 @@ impl GitBackend {
                 blob: parts[2].to_string(),
                 size: parts[3].parse::<u64>().unwrap_or(0),
             });
+        }
+        Ok(rows)
+    }
+
+    /// Name-status diff between two commits, optionally limited to a path.
+    pub fn diff_entries(
+        &self,
+        from: &str,
+        to: &str,
+        path_prefix: Option<&str>,
+    ) -> Result<Vec<DiffEntry>, String> {
+        let mut args: Vec<String> = vec![
+            "diff".into(),
+            "--name-status".into(),
+            "-z".into(),
+            "--find-renames".into(),
+            from.to_string(),
+            to.to_string(),
+        ];
+        if let Some(path) = path_prefix {
+            args.push("--".into());
+            args.push(path.to_string());
+        }
+        let out = self.run(&args, true)?;
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let tokens: Vec<&str> = raw.split('\0').filter(|s| !s.is_empty()).collect();
+        let mut rows = Vec::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            let code = tokens[i];
+            i += 1;
+            let label = match code.chars().next().unwrap_or('M') {
+                'A' => "新增",
+                'D' => "删除",
+                'R' => "重命名",
+                'C' => "复制",
+                'T' => "类型变更",
+                _ => "修改",
+            };
+            if code.starts_with('R') || code.starts_with('C') {
+                if i + 1 >= tokens.len() {
+                    break;
+                }
+                let old = tokens[i];
+                let new = tokens[i + 1];
+                i += 2;
+                rows.push(DiffEntry {
+                    status: label.to_string(),
+                    path: format!("{old} → {new}"),
+                });
+            } else {
+                if i >= tokens.len() {
+                    break;
+                }
+                rows.push(DiffEntry {
+                    status: label.to_string(),
+                    path: tokens[i].to_string(),
+                });
+                i += 1;
+            }
         }
         Ok(rows)
     }

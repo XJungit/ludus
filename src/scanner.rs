@@ -66,10 +66,19 @@ pub fn root_slug(root: &Path) -> String {
 pub fn default_roots() -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(appdata) = env::var("APPDATA") {
-        candidates.push(PathBuf::from(appdata).join(".minecraft"));
+        let appdata = PathBuf::from(appdata);
+        candidates.push(appdata.join(".minecraft"));
+        // Third-party launchers with their own root/instances layout.
+        candidates.push(appdata.join("PrismLauncher"));
+        candidates.push(appdata.join("MultiMC"));
+        candidates.push(appdata.join("ModrinthApp"));
+        candidates.push(appdata.join("ATLauncher\\instances"));
+        candidates.push(appdata.join("CurseForge\\minecraft"));
     }
     if let Ok(profile) = env::var("USERPROFILE") {
-        candidates.push(PathBuf::from(profile).join(".minecraft"));
+        let profile = PathBuf::from(profile);
+        candidates.push(profile.join(".minecraft"));
+        candidates.push(profile.join("curseforge\\minecraft"));
     }
     if let Ok(cwd) = env::current_dir() {
         candidates.push(cwd.join(".minecraft"));
@@ -115,6 +124,7 @@ pub fn restore_parent(roots: &[PathBuf], key: &str, instance: &str) -> PathBuf {
                 .join(".minecraft")
                 .join("saves"),
             root.join("instances").join(instance).join("saves"),
+            root.join("profiles").join(instance).join("saves"),
         ];
         for candidate in candidates {
             if candidate.parent().map(|p| p.is_dir()).unwrap_or(false) {
@@ -174,6 +184,21 @@ fn candidate_world_dirs(root: &Path) -> Vec<(String, PathBuf)> {
                 let clean = sanitize(&name);
                 patterns.push((clean.clone(), inst.join(".minecraft").join("saves")));
                 patterns.push((clean, inst.join("saves")));
+            }
+        }
+    }
+    // Modrinth App profiles: profiles/<name>/saves (some versions also nest .minecraft).
+    let profiles = root.join("profiles");
+    if profiles.is_dir() {
+        for profile_dir in read_dir_sorted(&profiles) {
+            if profile_dir.is_dir() {
+                let name = profile_dir
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let clean = sanitize(&name);
+                patterns.push((clean.clone(), profile_dir.join("saves")));
+                patterns.push((clean, profile_dir.join(".minecraft").join("saves")));
             }
         }
     }

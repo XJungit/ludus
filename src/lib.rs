@@ -3,6 +3,7 @@ pub mod config;
 pub mod dpapi;
 pub mod fs_watch;
 pub mod git;
+pub mod github;
 pub mod lockprobe;
 pub mod logging;
 pub mod model;

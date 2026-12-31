@@ -1,4 +1,6 @@
 use crate::config;
+use crate::git::DiffEntry;
+use crate::github;
 use crate::logging;
 use crate::model::{
     AppState, AutoBackup, BackupResult, CloudWorldInfo, Config, RestoreResult, RetentionPolicy,
@@ -7,6 +9,7 @@ use crate::model::{
 use crate::process;
 use crate::scanner;
 use crate::sync;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -492,6 +495,190 @@ impl AppService {
     pub fn cleanup_stale_staging(&self) -> usize {
         sync::cleanup_stale_staging(std::time::Duration::from_secs(24 * 3600))
     }
+
+    /// Create a private GitHub repository using the saved token and return its `owner/name`.
+    pub fn create_private_repo(&self, cfg: &Config, spec: &str) -> Result<String, String> {
+        let token = config::get_token(cfg)?.trim().to_string();
+        if token.is_empty() {
+            return Err("请先在设置中填写并保存 GitHub Token，再创建私有仓库。".to_string());
+        }
+        github::create_private_repo(&token, spec)
+    }
+
+    pub fn check_update(&self) -> Result<Option<github::UpdateInfo>, String> {
+        github::check_for_update(config::app_version())
+    }
+
+    pub fn download_update(
+        &self,
+        info: &github::UpdateInfo,
+        progress: Option<sync::Progress>,
+    ) -> Result<PathBuf, String> {
+        run_logged("update-download", progress, |p| {
+            let noop = |_: &str| {};
+            let cb: &dyn Fn(&str) = match p {
+                Some(f) => f,
+                None => &noop,
+            };
+            github::download_update(info, cb)
+        })
+    }
+
+    pub fn install_update(&self, path: &Path) -> Result<(), String> {
+        github::launch_installer(path)
+    }
+
+    /// Diff a world between two snapshots. Returns repository-relative paths inside the world.
+    pub fn snapshot_diff(
+        &self,
+        cfg: &Config,
+        world: &WorldInfo,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<DiffEntry>, String> {
+        self.ensure_configured(cfg)?;
+        if from.trim().is_empty() || to.trim().is_empty() {
+            return Err("需要两个快照才能对比。".to_string());
+        }
+        let git = sync::make_backend(cfg)?;
+        git.ensure_init()?;
+        let prefix = format!("{}/", world.repo_path().trim_end_matches('/'));
+        let rows = git.diff_entries(from, to, Some(world.repo_path().as_str()))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| DiffEntry {
+                status: row.status,
+                path: row.path.replace(&prefix, ""),
+            })
+            .collect())
+    }
+
+    /// Write a local-only diagnostics bundle. Never uploads anything and redacts
+    /// tokens, repository URLs, configured roots, and Windows user paths.
+    pub fn export_diagnostics(&self) -> Result<PathBuf, String> {
+        let cfg = config::load_config();
+        let state = config::load_state();
+        let cache = config::load_cache();
+        let token = config::get_token(&cfg).unwrap_or_default();
+        let logs: Vec<String> = logging::recent_lines(512 * 1024, 3000)
+            .iter()
+            .map(|line| redact_text(line, &cfg, &token))
+            .collect();
+        let mut config_value =
+            serde_json::to_value(&cfg).map_err(|e| format!("序列化配置失败：{e}"))?;
+        if let Some(obj) = config_value.as_object_mut() {
+            obj.insert(
+                "repo".into(),
+                json!(if cfg.repo.trim().is_empty() {
+                    "<未配置>"
+                } else {
+                    "<已隐藏>"
+                }),
+            );
+            obj.insert(
+                "roots".into(),
+                json!(cfg.roots.iter().map(|_| "<已隐藏>").collect::<Vec<_>>()),
+            );
+            obj.insert(
+                "token_enc".into(),
+                json!(if cfg.token_enc.trim().is_empty() {
+                    "<未配置>"
+                } else {
+                    "<已隐藏>"
+                }),
+            );
+            obj.insert(
+                "device_id".into(),
+                json!(if cfg.device_id.trim().is_empty() {
+                    "<空>"
+                } else {
+                    "<已隐藏>"
+                }),
+            );
+        }
+        let mut worlds: Vec<(&String, &crate::model::WorldState)> = state.worlds.iter().collect();
+        worlds.sort_by(|a, b| a.0.cmp(b.0));
+        let world_rows: Vec<Value> = worlds
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (_, info))| {
+                json!({
+                    "label": format!("world-{}", idx + 1),
+                    "synced": !info.last_commit.trim().is_empty(),
+                    "last_backup_at": info.last_backup_at,
+                    "file_count": info.file_count,
+                    "total_bytes": info.total_bytes,
+                })
+            })
+            .collect();
+        let report = json!({
+            "format": 1,
+            "note": "本地生成的诊断信息；不包含 Token、仓库地址、用户目录或存档绝对路径，不会自动上传。",
+            "generated_at": sync::now_iso(),
+            "app": logging::app_info(),
+            "config": config_value,
+            "repo_size_bytes": self.repo_size(),
+            "worlds": world_rows,
+            "scan_cache_worlds": cache.worlds.len(),
+            "snapshot_meta_count": state.snapshots.len(),
+            "logs": logs,
+        });
+        let dir = config::get_home().join("diagnostics");
+        fs::create_dir_all(&dir).map_err(|e| format!("创建诊断目录失败：{e}"))?;
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        let path = dir.join(format!("ludus-diagnostics-{stamp}.json"));
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| format!("序列化诊断信息失败：{e}"))?;
+        fs::write(&path, text).map_err(|e| format!("写入诊断文件失败：{e}"))?;
+        logging::info(
+            "diagnostics.exported",
+            &format!("已导出诊断信息：{}", path.display()),
+        );
+        Ok(path)
+    }
+}
+
+fn redact_text(text: &str, cfg: &Config, token: &str) -> String {
+    let mut out = text.to_string();
+    let mut secrets: Vec<String> = Vec::new();
+    if !token.trim().is_empty() && token.trim().len() >= 6 {
+        secrets.push(token.trim().to_string());
+    }
+    if !cfg.repo.trim().is_empty() {
+        secrets.push(cfg.repo.trim().to_string());
+    }
+    for root in &cfg.roots {
+        let root = root.trim();
+        if !root.is_empty() {
+            secrets.push(root.to_string());
+            secrets.push(root.replace('\\', "/"));
+        }
+    }
+    for key in ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP"] {
+        if let Ok(value) = std::env::var(key) {
+            let value = value.trim();
+            if value.len() >= 4 {
+                secrets.push(value.to_string());
+                secrets.push(value.replace('\\', "/"));
+            }
+        }
+    }
+    secrets.push(config::get_home().to_string_lossy().to_string());
+    // Log lines are JSONL, so Windows paths inside them carry doubled backslashes.
+    let escaped: Vec<String> = secrets
+        .iter()
+        .map(|s| s.replace('\\', "\\\\").replace('"', "\\\""))
+        .filter(|s| !secrets.contains(s))
+        .collect();
+    secrets.extend(escaped);
+    // Replace longer secrets first so nested paths (e.g. home inside LOCALAPPDATA) stay coherent.
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    for secret in secrets {
+        if !secret.is_empty() {
+            out = out.replace(&secret, "<已隐藏>");
+        }
+    }
+    out
 }
 
 pub fn world_display_stats(world: &WorldInfo) -> (u64, f64) {

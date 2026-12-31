@@ -1,5 +1,7 @@
 use crate::config;
 use crate::fs_watch::ChangeWatcher;
+use crate::git::DiffEntry;
+use crate::github::UpdateInfo;
 use crate::lockprobe;
 use crate::model::{
     AppState, CloudWorldInfo, RestoreResult, RetentionMode, RetentionPolicy, Snapshot, WorldInfo,
@@ -12,7 +14,7 @@ use slint::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
@@ -70,6 +72,20 @@ enum Outcome {
     },
     Verified(core_sync::VerifyReport),
     Gc,
+    UpdateCheck(Option<UpdateInfo>),
+    UpdateDownloaded {
+        info: UpdateInfo,
+        path: PathBuf,
+    },
+    UpdateLaunching,
+    Diagnostics(PathBuf),
+    RepoCreated(String),
+    Diff {
+        world: String,
+        from: String,
+        to: String,
+        entries: Vec<DiffEntry>,
+    },
 }
 
 struct DoneMsg {
@@ -97,6 +113,7 @@ struct Runtime {
     scan_running: Cell<bool>,
     scan_pending: Cell<bool>,
     pending_prune: RefCell<Option<RetentionPolicy>>,
+    pending_update: RefCell<Option<UpdateInfo>>,
     exit_watch: RefCell<HashMap<String, ExitWatch>>,
     warned_missing: RefCell<HashSet<String>>,
     watcher: RefCell<Option<ChangeWatcher>>,
@@ -224,7 +241,7 @@ fn update_repo_chip(rt: &Runtime) {
     let text = if repo.is_empty() {
         "未配置仓库".to_string()
     } else {
-        format!("GitHub · {repo}")
+        format!("Git · {repo}")
     };
     rt.ui.set_repo_chip(text.into());
 }
@@ -701,6 +718,95 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
             );
             append_log(rt, &message);
             show_info(rt, "空间回收完成", &message);
+        }
+        Outcome::UpdateCheck(info) => match info {
+            Some(info) => {
+                let current = config::app_version();
+                let message = format!(
+                        "发现新版本 v{}（当前 v{}）。\n\n安装包：{}（{:.2} MB）\n发布页：{}\n\n下载后会按 GitHub Release 公布的 SHA-256 摘要校验安装包；应用本身尚未做代码签名，运行安装程序时 Windows 可能提示未知发布者。\n\n是否现在下载更新？",
+                        info.version,
+                        current,
+                        info.asset_name,
+                        info.size as f64 / (1024.0 * 1024.0),
+                        info.html_url
+                    );
+                *rt.pending_update.borrow_mut() = Some(info);
+                show_confirm(
+                    rt,
+                    "发现新版本",
+                    &message,
+                    "下载更新",
+                    "download_update",
+                    "",
+                );
+            }
+            None => {
+                show_info(
+                    rt,
+                    "已是最新版本",
+                    &format!("当前版本 v{} 已是最新。", config::app_version()),
+                );
+            }
+        },
+        Outcome::UpdateDownloaded { info, path } => {
+            let message = format!(
+                "v{} 安装包已下载并通过 SHA-256 完整性校验。\n位置：{}\n\n点击「退出并安装」将启动安装程序并退出 Ludus。游戏存档和 Git 仓库不会受影响。",
+                info.version,
+                path.display()
+            );
+            append_log(rt, &format!("更新 v{} 已下载并通过校验", info.version));
+            show_confirm(
+                rt,
+                "更新已下载并通过校验",
+                &message,
+                "退出并安装",
+                "install_update",
+                &path.to_string_lossy(),
+            );
+        }
+        Outcome::UpdateLaunching => {
+            append_log(rt, "更新安装程序已启动，Ludus 即将退出");
+            quit_app(rt);
+        }
+        Outcome::Diagnostics(path) => {
+            let message = format!(
+                "诊断信息已保存到：\n{}\n\n包含：版本与系统信息、脱敏后的配置、最近日志和存档统计。\n不包含：Token、仓库地址、用户目录或存档绝对路径。\n诊断文件只保存在本机，不会自动上传；反馈问题时可以手动附上。",
+                path.display()
+            );
+            append_log(rt, &format!("诊断信息已导出：{}", path.display()));
+            show_info(rt, "诊断信息已导出", &message);
+        }
+        Outcome::RepoCreated(full) => {
+            rt.ui.set_set_repo(full.clone().into());
+            let message = format!(
+                "已创建私有仓库：{full}\n\n已填入仓库输入框。请点击「保存设置」后再测试连接或开始备份。"
+            );
+            append_log(rt, &format!("已创建私有仓库：{full}"));
+            show_info(rt, "私有仓库已创建", &message);
+        }
+        Outcome::Diff {
+            world,
+            from,
+            to,
+            entries,
+        } => {
+            let mut message = format!(
+                "存档：《{world}》\n对比：{} → {}\n\n",
+                short_sha(&from),
+                short_sha(&to)
+            );
+            if entries.is_empty() {
+                message.push_str("该存档在这两个快照之间没有文件差异。");
+            } else {
+                message.push_str(&format!("共 {} 项差异：\n", entries.len()));
+                for entry in entries.iter().take(30) {
+                    message.push_str(&format!("• [{}] {}\n", entry.status, entry.path));
+                }
+                if entries.len() > 30 {
+                    message.push_str(&format!("… 另有 {} 项\n", entries.len() - 30));
+                }
+            }
+            show_info(rt, "快照差异", message.trim_end());
         }
     }
 }
@@ -1185,7 +1291,7 @@ fn request_backup(rt: &Rc<Runtime>, worlds: Vec<WorldInfo>) {
     }
     let cfg = rt.svc.get_config();
     if cfg.repo.trim().is_empty() {
-        show_info(rt, "未配置", "请先在「设置」中填写 GitHub 私有仓库");
+        show_info(rt, "未配置", "请先在「设置」中填写 Git 仓库");
         rt.ui.set_view(4);
         load_settings_form(rt);
         return;
@@ -1234,7 +1340,7 @@ fn enqueue_cloud_restore(rt: &Rc<Runtime>, cloud: CloudWorldInfo) {
 fn load_cloud_worlds(rt: &Rc<Runtime>) {
     let cfg = rt.svc.get_config();
     if cfg.repo.trim().is_empty() {
-        show_info(rt, "未配置", "请先在「设置」中填写 GitHub 私有仓库");
+        show_info(rt, "未配置", "请先在「设置」中填写 Git 仓库");
         rt.ui.set_view(4);
         load_settings_form(rt);
         return;
@@ -1347,7 +1453,7 @@ fn run_auto_tick(rt: &Rc<Runtime>, manual: bool) {
         return;
     }
     if cfg.repo.trim().is_empty() {
-        append_log(rt, "自动备份跳过：尚未配置 GitHub 仓库");
+        append_log(rt, "自动备份跳过：尚未配置 Git 仓库");
         if enabled {
             schedule_auto_after(rt, Duration::from_secs((minutes as u64) * 60));
         }
@@ -1596,7 +1702,7 @@ fn wire_callbacks(rt: &Rc<Runtime>) {
             2 => {
                 let cfg = rt.svc.get_config();
                 if cfg.repo.trim().is_empty() {
-                    show_info(&rt, "未配置", "请先在「设置」中填写 GitHub 私有仓库");
+                    show_info(&rt, "未配置", "请先在「设置」中填写 Git 仓库");
                     rt.ui.set_view(4);
                     load_settings_form(&rt);
                     return;
@@ -1688,7 +1794,7 @@ fn wire_callbacks(rt: &Rc<Runtime>) {
             }
             let cfg = rt.svc.get_config();
             let message = format!(
-                "将删除《{}》在 GitHub 仓库 {} 中的云端副本。\n\n• 本地存档不会被删除\n• Git 历史中仍可能留存旧快照，可通过历史恢复\n\n确定要继续吗？",
+                "将删除《{}》在 Git 仓库 {} 中的云端副本。\n\n• 本地存档不会被删除\n• Git 历史中仍可能留存旧快照，可通过历史恢复\n\n确定要继续吗？",
                 w.name, cfg.repo
             );
             show_confirm(&rt, "删除云端存档 · 第 1 步确认", &message, "继续", "delete_cloud_step1", &w.key);
@@ -1844,6 +1950,30 @@ fn wire_callbacks(rt: &Rc<Runtime>) {
         let rt = rt.clone();
         ui.on_verify_backup(move || {
             request_verify_backup(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_create_repo(move || {
+            request_create_repo(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_check_update(move || {
+            request_check_update(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_export_diagnostics(move || {
+            request_export_diagnostics(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_diff_history(move || {
+            request_diff_history(&rt);
         });
     }
     {
@@ -2183,6 +2313,132 @@ fn request_gc_local(rt: &Rc<Runtime>) {
     );
 }
 
+fn request_check_update(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再检查更新。");
+        return;
+    }
+    enqueue_task(
+        rt,
+        "检查更新",
+        false,
+        After::Silent,
+        None,
+        vec![],
+        move |log| {
+            let svc = AppService;
+            log("正在查询 GitHub 最新发布...");
+            let info = svc.check_update()?;
+            Ok(Outcome::UpdateCheck(info))
+        },
+    );
+}
+
+fn request_export_diagnostics(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再导出诊断信息。");
+        return;
+    }
+    enqueue_task(
+        rt,
+        "导出诊断信息",
+        false,
+        After::Silent,
+        None,
+        vec![],
+        move |log| {
+            let svc = AppService;
+            log("正在收集脱敏后的配置与日志...");
+            let path = svc.export_diagnostics()?;
+            Ok(Outcome::Diagnostics(path))
+        },
+    );
+}
+
+fn request_create_repo(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再创建仓库。");
+        return;
+    }
+    let cfg = rt.svc.get_config();
+    let spec = rt.ui.get_set_repo().trim().to_string();
+    if spec.is_empty() {
+        show_info(
+            rt,
+            "请填写仓库名",
+            "请先在「仓库」输入框中填写要创建的仓库名（例如 my-world-vault 或 owner/repo），并确保已保存 GitHub Token。\n\n仅支持 GitHub；其他 Git 平台请手动创建仓库后填写地址。",
+        );
+        return;
+    }
+    if cfg.token_enc.trim().is_empty() {
+        show_info(
+            rt,
+            "需要 GitHub Token",
+            "创建私有仓库需要使用已保存的 GitHub Token。请先填写 Token 并点击「保存设置」，然后再试。",
+        );
+        return;
+    }
+    let message = format!(
+        "将使用已保存的 GitHub Token 创建私有仓库：\n\n{spec}\n\n• 仅支持 GitHub\n• 只填仓库名时创建在当前 Token 用户下；owner/repo 可在对应账号/组织下创建\n• 创建后会把完整名称填回输入框，请再点击「保存设置」\n\n确定创建吗？"
+    );
+    show_confirm(rt, "创建私有仓库", &message, "创建", "create_repo", &spec);
+}
+
+fn request_diff_history(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再对比快照。");
+        return;
+    }
+    let idx = rt.ui.get_selected_history();
+    let rows = rt.history_data.borrow().clone();
+    let Some(current) = (if idx >= 0 {
+        rows.get(idx as usize).cloned()
+    } else {
+        None
+    }) else {
+        show_info(rt, "未选择快照", "请先在历史快照列表中选择一条快照。");
+        return;
+    };
+    let Some(older) = rows.get(idx as usize + 1).cloned() else {
+        show_info(
+            rt,
+            "无法对比",
+            "需要选中除最早一条以外的快照，才能与更早的一条对比。",
+        );
+        return;
+    };
+    let world_index = rt.ui.get_history_world_index();
+    let worlds = rt.worlds_data.borrow().clone();
+    let Some(world) = (if world_index >= 0 {
+        worlds.get(world_index as usize).cloned()
+    } else {
+        None
+    }) else {
+        show_info(rt, "未选择存档", "请先在历史页左侧选择本地存档。");
+        return;
+    };
+    let cfg = rt.svc.get_config();
+    enqueue_task(
+        rt,
+        "对比快照",
+        false,
+        After::Silent,
+        None,
+        vec![],
+        move |log| {
+            let svc = AppService;
+            log("正在比较两个快照的存档文件...");
+            let entries = svc.snapshot_diff(&cfg, &world, &older.sha, &current.sha)?;
+            Ok(Outcome::Diff {
+                world: world.name.clone(),
+                from: older.sha.clone(),
+                to: current.sha.clone(),
+                entries,
+            })
+        },
+    );
+}
+
 fn handle_dialog_confirm(rt: &Rc<Runtime>) {
     let action = rt.ui.get_dialog_action().to_string();
     let payload = rt.ui.get_dialog_payload().to_string();
@@ -2244,6 +2500,70 @@ fn handle_dialog_confirm(rt: &Rc<Runtime>) {
             publish_history(rt, rows, false);
             append_log(rt, &format!("快照备注已更新：{}", short_sha(&payload)));
         }
+        "create_repo" => {
+            hide_dialog(rt);
+            if payload.trim().is_empty() {
+                return;
+            }
+            let cfg = rt.svc.get_config();
+            let spec = payload;
+            enqueue_task(
+                rt,
+                "创建私有仓库",
+                false,
+                After::Silent,
+                None,
+                vec![],
+                move |log| {
+                    let svc = AppService;
+                    log("正在请求 GitHub 创建私有仓库...");
+                    let full = svc.create_private_repo(&cfg, &spec)?;
+                    Ok(Outcome::RepoCreated(full))
+                },
+            );
+        }
+        "download_update" => {
+            hide_dialog(rt);
+            let Some(info) = rt.pending_update.borrow_mut().take() else {
+                show_info(rt, "更新信息已失效", "请重新点击「检查更新」。");
+                return;
+            };
+            enqueue_task(
+                rt,
+                "下载更新",
+                false,
+                After::Silent,
+                None,
+                vec![],
+                move |log| {
+                    let svc = AppService;
+                    let path = svc.download_update(&info, Some(log))?;
+                    Ok(Outcome::UpdateDownloaded { info, path })
+                },
+            );
+        }
+        "install_update" => {
+            hide_dialog(rt);
+            let path = PathBuf::from(payload);
+            if path.as_os_str().is_empty() {
+                show_info(rt, "安装包路径缺失", "请重新检查更新并下载。");
+                return;
+            }
+            enqueue_task(
+                rt,
+                "启动更新安装程序",
+                true,
+                After::Silent,
+                None,
+                vec![],
+                move |log| {
+                    let svc = AppService;
+                    log("正在启动安装程序...");
+                    svc.install_update(&path)?;
+                    Ok(Outcome::UpdateLaunching)
+                },
+            );
+        }
         "restore_cloud" => {
             hide_dialog(rt);
             let cloud = rt
@@ -2300,7 +2620,7 @@ fn handle_dialog_confirm(rt: &Rc<Runtime>) {
                 .find(|w| w.key == payload)
                 .cloned();
             if let Some(w) = world {
-                let message = format!("请输入下方存档名称以确认删除云端存档：\n\n《{}》\n\n本地存档不会被删除；此操作仅移除 GitHub 仓库中的副本。历史快照仍可能保留。", w.name);
+                let message = format!("请输入下方存档名称以确认删除云端存档：\n\n《{}》\n\n本地存档不会被删除；此操作仅移除 Git 仓库中的副本。历史快照仍可能保留。", w.name);
                 rt.ui.set_dialog_title("删除云端存档 · 第 2 步确认".into());
                 rt.ui.set_dialog_message(message.into());
                 rt.ui.set_dialog_confirm_text("确认删除".into());
@@ -2393,6 +2713,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         scan_running: Cell::new(false),
         scan_pending: Cell::new(false),
         pending_prune: RefCell::new(None),
+        pending_update: RefCell::new(None),
         exit_watch: RefCell::new(HashMap::new()),
         warned_missing: RefCell::new(HashSet::new()),
         watcher: RefCell::new(None),

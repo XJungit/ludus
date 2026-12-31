@@ -53,4 +53,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $setup = Get-ChildItem "dist/installer/Ludus-Setup-*.exe" | Select-Object -First 1
-          gh release create "$env:GITHUB_REF_NAME" $setup.FullName --generate-notes --title "Ludus $env:GITHUB_REF_NAME"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup.FullName).Hash.ToLower()
+          $checksum = "$($setup.FullName).sha256"
+          "$hash  $($setup.Name)" | Set-Content -LiteralPath $checksum -Encoding ascii
+          gh release create "$env:GITHUB_REF_NAME" $setup.FullName $checksum --generate-notes --title "Ludus $env:GITHUB_REF_NAME"

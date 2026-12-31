@@ -858,3 +858,117 @@ fn verification_protection_and_policy_prune() {
     assert_eq!(svc.preview_prune(&cfg, &all, None).unwrap().removed, 0);
     remove_tree(&td);
 }
+
+#[test]
+fn snapshot_diff_and_diagnostics_redaction() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let td = unique_temp("ludus_rust_p1_");
+    let home = td.join("home");
+    let game = td.join("game");
+    let remote = td.join("remote.git");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(game.join("saves")).unwrap();
+    env::set_var("LUDUS_HOME", &home);
+    env::remove_var("LUDUS_TOKEN");
+    env::remove_var("MC_CLOUD_SAVE_TOKEN");
+    make_world(&game, "Alpha", b"alpha-level");
+    let bare = Command::new("git")
+        .args(["init", "--bare", "-b", "main"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(bare.status.success());
+    let token = "ghp_unit_test_secret_token_123456";
+    let svc = AppService;
+    let cfg = svc
+        .save_settings(
+            &remote.to_string_lossy(),
+            "main",
+            &[game.to_string_lossy().to_string()],
+            Some(token),
+        )
+        .unwrap();
+    let worlds = svc.list_worlds(&cfg);
+    assert_eq!(worlds.len(), 1);
+    let world = worlds[0].clone();
+    svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    fs::write(
+        world.source.join("region").join("r.0.0.mca"),
+        b"changed-region",
+    )
+    .unwrap();
+    svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    let hist = svc.history(&cfg, &world, 10).unwrap();
+    assert_eq!(hist.len(), 2);
+    let diff = svc
+        .snapshot_diff(&cfg, &world, &hist[1].sha, &hist[0].sha)
+        .unwrap();
+    assert!(
+        diff.iter()
+            .any(|e| e.path == "region/r.0.0.mca" && e.status == "修改"),
+        "{diff:?}"
+    );
+    assert!(
+        diff.iter()
+            .all(|e| !e.path.contains("manifest") && !e.path.starts_with(".ludus")),
+        "{diff:?}"
+    );
+
+    ludus::logging::info(
+        "test.secret",
+        &format!(
+            "secret-root:{}|secret-repo:{}|secret-token:{}",
+            game.display(),
+            remote.display(),
+            token
+        ),
+    );
+    let path = svc.export_diagnostics().unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains(token));
+    assert!(!text.contains("ghp_unit"));
+    assert!(text.contains("secret-root:<已隐藏>|secret-repo:<已隐藏>|secret-token:<已隐藏>"));
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["config"]["repo"], "<已隐藏>");
+    assert_eq!(report["config"]["roots"][0], "<已隐藏>");
+    assert_eq!(report["config"]["token_enc"], "<已隐藏>");
+    assert_eq!(report["worlds"][0]["label"], "world-1");
+    assert!(report["worlds"][0].get("name").is_none());
+    remove_tree(&td);
+}
+
+#[test]
+fn cli_status_json_and_usage_errors() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let td = unique_temp("ludus_cli_unit_");
+    let home = td.join("home");
+    fs::create_dir_all(&home).unwrap();
+    env::set_var("LUDUS_HOME", &home);
+    let cfg =
+        serde_json::json!({"repo": "", "branch": "main", "roots": [], "device_id": "clitest"});
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_string_pretty(&cfg).unwrap(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ludus-cli"))
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["version"], config::app_version());
+    let bad = Command::new(env!("CARGO_BIN_EXE_ludus-cli"))
+        .args(["--json", "backup", "--bogus"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let value: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!(value["ok"], false);
+    remove_tree(&td);
+}

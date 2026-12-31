@@ -344,6 +344,10 @@ export component AppWindow inherits Window {
     callback prune-history();
     callback gc-repo();
     callback verify-backup();
+    callback create-repo();
+    callback check-update();
+    callback export-diagnostics();
+    callback diff-history();
     callback dialog-confirm();
     callback dialog-cancel();
 
@@ -421,7 +425,7 @@ export component AppWindow inherits Window {
                         y: 0px;
                         width: 196px;
                         height: 16px;
-                        text: "GITHUB 仓库";
+                        text: "GIT 仓库";
                         color: Theme.sublte;
                         font-size: 10px;
                         font-weight: 600;
@@ -586,7 +590,7 @@ export component AppWindow inherits Window {
                                     ActionButton { text: "打开本地文件夹"; enabled: root.detail-backup-enabled; clicked => { root.open-folder(); } }
                                     ActionButton { text: "删除云端存档"; danger: true; enabled: root.detail-delete-enabled; clicked => { root.delete-cloud(); } }
                                     Rectangle { vertical-stretch: 1; background: transparent; }
-                                    Text { text: "删除云端只移除 GitHub 仓库中的副本，不会删除本地存档。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                    Text { text: "删除云端只移除 Git 仓库中的副本，不会删除本地存档。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
                                 }
                             }
                         }
@@ -689,7 +693,7 @@ export component AppWindow inherits Window {
                             height: 42px;
                             spacing: 12px;
                             Text { text: "云端存档"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: "直接读取 GitHub 私有仓库；即使本地存档丢失也可恢复"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Text { text: "直接读取 Git 远端仓库；即使本地存档丢失也可恢复"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
                             Rectangle { horizontal-stretch: 1; background: transparent; }
                             ActionButton { width: 108px; text: "刷新云端"; enabled: !root.cloud-loading; clicked => { root.refresh-cloud(); } }
                         }
@@ -862,6 +866,7 @@ export component AppWindow inherits Window {
                                     }
                                     ActionButton { text: "恢复到新目录"; primary: true; enabled: root.history-restore-enabled; clicked => { root.restore-history-copy(); } }
                                     ActionButton { text: "替换现有存档"; enabled: root.history-restore-enabled; clicked => { root.restore-history-replace(); } }
+                                    ActionButton { text: "对比上一快照"; enabled: root.selected-history >= 0 && root.selected-history + 1 < root.history-rows.length; clicked => { root.diff-history(); } }
                                     Text { text: "恢复到新目录不会覆盖当前存档；替换现有存档会先把原存档自动备份到同级目录。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
                                     Rectangle { vertical-stretch: 1; background: transparent; }
                                 }
@@ -881,7 +886,7 @@ export component AppWindow inherits Window {
                             height: 42px;
                             spacing: 12px;
                             Text { text: "设置"; color: Theme.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
-                            Text { text: "GitHub 仓库、Token 与自动备份"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                            Text { text: "Git 仓库、凭据与自动备份"; color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
                             Rectangle { horizontal-stretch: 1; background: transparent; }
                         }
                         HorizontalLayout {
@@ -898,12 +903,12 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     padding: 20px;
                                     spacing: 9px;
-                                    Text { text: "GITHUB 仓库与凭据"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
-                                    Text { text: "GitHub 仓库（owner/repo，或本地 bare 仓库路径）"; color: Theme.muted; font-size: 12px; }
-                                    InputBox { text <=> root.set-repo; placeholder: "例如 XJungit/mc-world-vault"; }
+                                    Text { text: "GIT 仓库与凭据"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
+                                    Text { text: "仓库（owner/repo、完整 Git URL 或本地 bare 仓库路径）"; color: Theme.muted; font-size: 12px; }
+                                    InputBox { text <=> root.set-repo; placeholder: "例如 owner/repo、https://… 或 C:\\…\\repo.git"; }
                                     Text { text: "分支"; color: Theme.muted; font-size: 12px; }
                                     InputBox { text <=> root.set-branch; placeholder: "main"; }
-                                    Text { text: "Fine-grained PAT（留空保持现有 Token；仅授予该私有仓库 Contents 读写）"; color: Theme.muted; font-size: 12px; }
+                                    Text { text: "GitHub Token（仅 GitHub 使用；留空保持现有 Token。其他平台请用 Git 凭据管理器或 SSH）"; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                                     InputBox { text <=> root.set-token; placeholder: "留空保持现有 Token"; password: true; }
                                     Text { text: root.set-token-status; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
                                     Rectangle { vertical-stretch: 1; background: transparent; }
@@ -912,6 +917,13 @@ export component AppWindow inherits Window {
                                         spacing: 10px; alignment: start;
                                         ActionButton { width: 124px; text: "保存设置"; primary: true; clicked => { root.save-settings(); } }
                                         ActionButton { width: 108px; text: "测试连接"; clicked => { root.test-connection(); } }
+                                        ActionButton { width: 124px; text: "创建私有仓库"; clicked => { root.create-repo(); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px; alignment: start;
+                                        ActionButton { width: 108px; text: "检查更新"; clicked => { root.check-update(); } }
+                                        ActionButton { width: 108px; text: "导出诊断"; clicked => { root.export-diagnostics(); } }
+                                        Text { text: "更新包校验 SHA-256；诊断仅存本地"; color: Theme.sublte; font-size: 11px; vertical-alignment: center; }
                                     }
                                 }
                             }

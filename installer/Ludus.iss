@@ -1,6 +1,6 @@
 ; Inno Setup installer for Ludus (Rust + Slint native build)
 #define MyAppName "Ludus"
-#define MyAppVersion "0.6.0"
+#define MyAppVersion "0.7.0"
 #define MyAppPublisher "Ludus"
 #define MyAppExeName "Ludus.exe"
 #define MyAppDir "..\target\release"
@@ -45,6 +45,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#MyAppDir}\Ludus.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyAppDir}\ludus-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
@@ -53,3 +54,26 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{localappdata}\Ludus');
+    if DirExists(DataDir) then
+    begin
+      if SuppressibleMsgBox('是否同时删除 Ludus 的应用数据？' + #13#10 + #13#10 +
+        '将删除：' + DataDir + #13#10 +
+        '（配置、Token、扫描缓存、日志、本地仓库副本和已下载的更新）' + #13#10 + #13#10 +
+        '不会删除：你的游戏存档，以及已经推送到远端的 Git 仓库。' + #13#10 + '卸载程序也不会触碰 Ludus 仓库中的任何内容。' + #13#10 + #13#10 +
+        '如果以后还要继续使用 Ludus，建议保留这些数据。',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+      begin
+        DelTree(DataDir, True, True, True);
+      end;
+    end;
+  end;
+end;

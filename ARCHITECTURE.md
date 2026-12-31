@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.6.0，Rust + Slint）
+# Ludus 架构说明（v0.7.0，Rust + Slint）
 
-> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）新增与变更见第 9 节，以第 9 节为准**（如指纹已从 v2 升级为 v3、自动备份改为逐世界锁判断、清理改为保留策略 + 预览等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，以这两节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
 
 ## 1. 分层
 
@@ -127,7 +127,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.6.0。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.0（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
 ## 9. 0.6.0（P0）实现摘要
 
@@ -149,3 +149,30 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 7. **界面**：设置页增加「退出世界后自动备份」、保留策略切换与清理/本地回收/验证最新备份按钮；历史页增加保护状态、★ 标记、保护/取消保护与备注编辑；根目录丢失时写日志告警一次且不清理任何记录。
 8. **测试**：`tests/rust_core.rs` 7 项（原 3 项适配 v3 + 新增 4 项）：缓存/深度校验、保留策略与保护、远程 URL 与 PAT 范围/锁探测、清单校验与保护快照清理。
 9. **版本与依赖**：`Cargo.toml` 0.6.0；新增 `sha2`、`notify`；`windows-sys` 增加存储文件系统与 IO 特性。
+
+## 10. 0.7.0（P1）实现摘要
+
+### 新增模块与接口
+- `src/github.rs`：基于 `reqwest`（blocking + native-tls）的 GitHub REST 客户端。`POST /user/repos` 或 `POST /orgs/{org}/repos` 创建 private 仓库（先以 `GET /user` 校验 Token）；`GET /repos/XJungit/ludus/releases/latest` 读取最新 Release，忽略预发布后缀比较版本（`0.7.0-rc.1` 不高于 `0.7.0`）；只选择 `Ludus-Setup-*.exe`；下载到 `updates/` 并以流式 SHA-256 校验 Release API 的 `digest`（缺少 `sha256:` 摘要时拒绝安装）；通过 Inno Setup 静默参数启动安装器。
+- `src/bin/ludus-cli.rs`：无头 CLI，复用 `AppService` 与同一数据目录。命令：`status`、`list [--cloud]`、`scan [--deep]`、`backup [--world] [--all] [--force] [--conflict-copy]`、`snapshots [--world] [--limit]`、`restore --world [--commit] [--replace]`、`verify [--world] [--commit]`、`prune [--apply] [--mode/--keep/--daily/--weekly/--monthly]`、`gc`、`test`、`diagnostics`、`repo-create <spec> [--save]`、`update-check`；全局 `--json`，进度写 stderr，退出码 0 成功 / 1 运行失败或校验未通过 / 2 参数错误。
+- `src/service.rs`：新增 `create_private_repo`、`check_update`、`download_update`、`install_update`、`snapshot_diff`、`export_diagnostics`。诊断写入 `diagnostics/ludus-diagnostics-*.json`：配置的 `repo`、`roots`、`token_enc`、`device_id` 字段脱敏；日志与文本中替换 Token、仓库 URL、根目录、用户目录（USERPROFILE/LOCALAPPDATA/APPDATA/TEMP/LUDUS_HOME）以及 Windows 路径在 JSONL 中的双反斜杠转义形式；存档只保留匿名标签与计数；绝不上传。
+- `src/git.rs`：新增 `DiffEntry { status, path }` 与 `diff_entries(from, to, path_prefix)`，调用 `git diff --name-status -z --find-renames`；`snapshot_diff` 仅保留目标世界前缀并去掉仓库路径前缀（清单与其他世界不出现）。
+
+### 自动发现与远端
+- `scanner::default_roots`：在原有 `%APPDATA%\.minecraft`、`%USERPROFILE%\.minecraft`、当前目录基础上，增加 `%APPDATA%` 下的 `PrismLauncher`、`MultiMC`、`ModrinthApp`、`ATLauncher\instances`、`CurseForge\minecraft`，以及 `%USERPROFILE%\curseforge\minecraft`（均只在目录存在时采用）。
+- `scanner::candidate_world_dirs`：新增 Modrinth `profiles/<name>/saves` 与 `profiles/<name>/.minecraft/saves`；`instances/<name>/...` 仍支持 Prism/MultiMC/ATLauncher/CurseForge。`restore_parent` 同步支持 `profiles/<name>/saves`。
+- `resolve_remote`（0.6.0）已支持 owner/repo、完整 HTTPS/HTTP/SSH/file URL 与本地路径；PAT 仅注入 github.com。0.7.0 仅将界面文案与自动建仓接入该通用模型。
+
+### 界面
+- `ui/app.slint` 与 `src/ui.rs`：新增回调 `create-repo`、`check-update`、`export-diagnostics`、`diff-history`；设置页左侧卡片增加「创建私有仓库」「检查更新」「导出诊断」按钮并更新仓库/Token 文案为通用 Git 描述；历史页恢复选项增加「对比上一快照」；侧栏与云端页的 GitHub 专属文案改为 Git 通用文案。
+- 新 Outcome：`UpdateCheck(Option<UpdateInfo>)`、`UpdateDownloaded { info, path }`、`UpdateLaunching`、`Diagnostics(PathBuf)`、`RepoCreated(String)`、`Diff { world, from, to, entries }`；Runtime 增加 `pending_update`。更新流程：检查 → 确认 → 后台下载并按摘要校验 → 提示「退出并安装」→ 启动安装器后退出应用。
+- 0.7.0 界面仍为中文，尚未实现中英切换。
+
+### 安装、便携与卸载
+- `installer/Ludus.iss` 的 `[Files]` 同时包含 `Ludus.exe` 与 `ludus-cli.exe`；`[Code] CurUninstallStepChanged` 在卸载结束时若 `%LOCALAPPDATA%\Ludus` 存在，询问是否删除（默认「否」），仅 `DelTree` 该目录，不处理游戏存档、远端仓库或便携 `LudusData`。
+- `src/config.rs` 的 `get_home` 已支持 exe 同目录 `portable.flag` → 同目录 `LudusData`；`LUDUS_HOME` 环境变量优先；README 补充说明。
+
+### 版本、测试与限制
+- `Cargo.toml`、`build.rs`、`build-rust.ps1`、`installer/Ludus.iss` 版本 0.7.0；新增 `reqwest = { version = "0.12", default-features = false, features = ["blocking","json","native-tls"] }` 与 `[[bin]] ludus-cli`。
+- `tests/rust_core.rs` 共 9 项：新增 `snapshot_diff_and_diagnostics_redaction`（文件级 diff、排除清单、诊断脱敏含转义路径与 JSON 字段）与 `cli_status_json_and_usage_errors`（`--json status`、退出码 2）；`src/github.rs` 内 2 个单元测试（版本比较含预发布、仓库名解析）。CI 的 `cargo test --test rust_core` 会自动构建并测试 `ludus-cli`。
+- 已知限制：未实现完整中英双语界面、任务取消、拖放根目录；自动更新未做 Authenticode 代码签名和独立 Ed25519 签名，仅依赖 HTTPS + GitHub Release 资产 SHA-256 摘要；自动建仓仅支持 GitHub；Windows 安装包仍使用中文向导。发布仓库 `XJungit/ludus` 目前为私有，0.7.0 的更新检查为匿名请求，无法读取私有仓库 Release；需要将发布仓库设为公开，或后续加入专用更新凭据。
