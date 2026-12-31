@@ -466,6 +466,11 @@ pub fn download_update(
     let mut total: u64 = 0;
     let mut buf = [0u8; 64 * 1024];
     loop {
+        if let Err(err) = crate::cancel::check() {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
         let n = resp
             .read(&mut buf)
             .map_err(|e| format!("读取更新数据失败：{e}"))?;

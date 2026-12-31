@@ -159,6 +159,7 @@ fn verify_extracted_world(
     let files = parse_manifest_files(&raw)?;
     let mut checked = 0usize;
     for (rel, (size, expected_hash)) in &files {
+        crate::cancel::check()?;
         let path = world_dir.join(rel);
         let Ok(md) = fs::metadata(&path) else {
             return Err(format!("校验失败：快照缺少文件 {rel}"));
@@ -262,6 +263,7 @@ pub fn backup(
     if worlds.is_empty() {
         return Err("没有选中的世界".to_string());
     }
+    crate::cancel::check()?;
     let pids = process::is_game_running();
     if !pids.is_empty() && !force {
         let pid_text = pids
@@ -276,6 +278,7 @@ pub fn backup(
     git.ensure_init()?;
     log(progress, "拉取远端...");
     git.fetch()?;
+    crate::cancel::check()?;
     let mut state = config::load_state();
     if git.local_head()?.is_none() {
         if let Some(remote) = git.remote_head()? {
@@ -293,6 +296,7 @@ pub fn backup(
         let ts_conflict = stamp();
         let mut paths: Vec<String> = Vec::new();
         for w in worlds {
+            crate::cancel::check()?;
             let rel = format!("conflicts/{}__{}", w.key, ts_conflict);
             let dest = config::repo_path().join(&rel);
             scanner::copy_world(&w.source, &dest)?;
@@ -327,6 +331,7 @@ pub fn backup(
     let mut manifest_jobs: Vec<(WorldInfo, String, scanner::CachedScan)> = Vec::new();
     let mut cache = config::load_cache();
     for w in worlds {
+        crate::cancel::check()?;
         let pre = scan_world(w, &mut cache, false);
         let dest = config::repo_path().join(w.repo_path());
         let stored = state.worlds.get(&w.key);
@@ -373,6 +378,7 @@ pub fn backup(
         manifest_jobs.push((w.clone(), ts.clone(), scan_for_manifest));
     }
     config::save_cache(&cache)?;
+    crate::cancel::check()?;
     if changed_paths.is_empty() && manifest_jobs.is_empty() {
         log(progress, "没有文件变化，无需提交");
         return Ok(BackupResult {
@@ -384,6 +390,7 @@ pub fn backup(
     }
     let mut staged_paths = changed_paths.clone();
     for (w, manifest_ts, scan) in &manifest_jobs {
+        crate::cancel::check()?;
         staged_paths.push(write_world_manifest(w, manifest_ts, scan)?);
     }
     git.add(&staged_paths)?;
@@ -459,6 +466,7 @@ pub fn backup(
 pub fn history(cfg: &Config, world: &WorldInfo, limit: usize) -> Result<Vec<Snapshot>, String> {
     let git = make_backend(cfg)?;
     git.ensure_init()?;
+    crate::cancel::check()?;
     git.fetch()?;
     let rev = match git.remote_head()? {
         Some(rev) => rev,
@@ -492,6 +500,7 @@ pub fn list_cloud_entries(
     let paths = git.remote_tree_paths(&remote)?;
     let mut keys: BTreeSet<String> = BTreeSet::new();
     for path in &paths {
+        crate::cancel::check()?;
         let parts: Vec<&str> = path.split('/').collect();
         if parts.len() >= 5 && parts[0] == "worlds" {
             keys.insert(parts[1..4].join("/"));
@@ -507,6 +516,7 @@ pub fn list_cloud_entries(
     }
     let mut result = Vec::new();
     for key in keys {
+        crate::cancel::check()?;
         let parts: Vec<&str> = key.split('/').collect();
         if parts.len() < 3 {
             continue;
@@ -592,6 +602,7 @@ pub fn restore(
     replace: bool,
     progress: Option<Progress>,
 ) -> Result<RestoreResult, String> {
+    crate::cancel::check()?;
     if replace && !process::is_game_running().is_empty() {
         return Err("Minecraft 仍在运行，不能替换现有世界，请先退出游戏".to_string());
     }
@@ -599,6 +610,7 @@ pub fn restore(
     git.ensure_init()?;
     log(progress, "拉取远端...");
     git.fetch()?;
+    crate::cancel::check()?;
     let rev = match commit {
         Some(rev) if !rev.trim().is_empty() => rev.trim().to_string(),
         _ => git
@@ -617,8 +629,10 @@ pub fn restore(
     let result = (|| -> Result<RestoreResult, String> {
         let short_rev = &rev[..8.min(rev.len())];
         log(progress, &format!("导出 {short_rev} ..."));
+        crate::cancel::check()?;
         let repo_path = world.repo_path();
         git.export_tree(&rev, &repo_path, &tmp)?;
+        crate::cancel::check()?;
         let staged = tmp.join(&repo_path);
         if !staged.join("level.dat").is_file() {
             return Err(format!(
@@ -632,6 +646,7 @@ pub fn restore(
                 &format!("校验通过：{checked} 个文件与快照清单一致"),
             );
         }
+        crate::cancel::check()?;
         let ts = stamp();
         let parent = world
             .source
@@ -687,6 +702,7 @@ pub fn delete_cloud_world(
     world: &WorldInfo,
     progress: Option<Progress>,
 ) -> Result<DeleteResult, String> {
+    crate::cancel::check()?;
     let git = make_backend(cfg)?;
     git.ensure_init()?;
     log(progress, "拉取远端...");
@@ -700,6 +716,7 @@ pub fn delete_cloud_world(
     if check_remote_conflict(&git, &state)? {
         return Err("远端已被其他设备更新，请先同步后再删除云端存档".to_string());
     }
+    crate::cancel::check()?;
     let dest = config::repo_path().join(world.repo_path());
     if dest.exists() {
         fs::remove_dir_all(&dest).map_err(|e| format!("删除云端副本目录失败：{e}"))?;
@@ -808,6 +825,7 @@ pub fn verify_backup(
     commit: Option<&str>,
     progress: Option<Progress>,
 ) -> Result<VerifyReport, String> {
+    crate::cancel::check()?;
     let git = make_backend(cfg)?;
     git.ensure_init()?;
     log(progress, "拉取远端...");
@@ -858,6 +876,7 @@ pub fn verify_backup(
     let _ = fs::create_dir_all(&tmp);
     let result = (|| -> Result<(), String> {
         for (index, manifest_rel) in manifest_paths.iter().enumerate() {
+            crate::cancel::check()?;
             let raw = git
                 .show_file(&rev, manifest_rel)
                 .ok_or_else(|| format!("无法读取校验清单 {manifest_rel}"))?;
@@ -956,6 +975,7 @@ fn prune_inner(
 ) -> Result<PruneResult, String> {
     let mut policy = policy.clone();
     policy.normalize();
+    crate::cancel::check()?;
     let git = make_backend(cfg)?;
     git.ensure_init()?;
     log(progress, "拉取远端...");
@@ -1038,6 +1058,7 @@ fn prune_inner(
     let mut new_head = String::new();
     let mut remap: Vec<(String, String)> = Vec::new();
     for (index, commit) in commits.iter().enumerate().rev() {
+        crate::cancel::check()?;
         if !plan.keep[index] {
             continue;
         }
@@ -1130,6 +1151,7 @@ pub fn prune_history(
 
 /// Manual garbage collection of the local repository (remote GitHub GC is server-side).
 pub fn run_gc(cfg: &Config) -> Result<(), String> {
+    crate::cancel::check()?;
     let git = make_backend(cfg)?;
     git.ensure_init()?;
     git.gc_now()

@@ -1,5 +1,6 @@
 use chrono::{Local, TimeZone};
 use ludus::cache::CachedWorld;
+use ludus::cancel;
 use ludus::config;
 use ludus::dpapi;
 use ludus::git::{explain_git_error, is_github_remote, resolve_remote};
@@ -13,6 +14,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -970,5 +973,66 @@ fn cli_status_json_and_usage_errors() {
     assert_eq!(bad.status.code(), Some(2));
     let value: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
     assert_eq!(value["ok"], false);
+    remove_tree(&td);
+}
+
+#[test]
+fn cancellation_stops_before_mutation_and_can_be_cleared() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let td = unique_temp("ludus_cancel_");
+    let home = td.join("home");
+    let game = td.join("game");
+    let remote = td.join("remote.git");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(game.join("saves")).unwrap();
+    env::set_var("LUDUS_HOME", &home);
+    env::remove_var("LUDUS_TOKEN");
+    env::remove_var("MC_CLOUD_SAVE_TOKEN");
+    make_world(&game, "Alpha", b"alpha-level");
+    let bare = Command::new("git")
+        .args(["init", "--bare", "-b", "main"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(bare.status.success());
+    let svc = AppService;
+    let cfg = svc
+        .save_settings(
+            &remote.to_string_lossy(),
+            "main",
+            &[game.to_string_lossy().to_string()],
+            Some("test-token"),
+        )
+        .unwrap();
+    let worlds = svc.list_worlds(&cfg);
+    assert_eq!(worlds.len(), 1);
+    assert!(cancel::check().is_ok(), "no token means no cancellation");
+    let flag = Arc::new(AtomicBool::new(true));
+    let _scope = cancel::enter(flag.clone());
+    let err = svc.backup(&cfg, &worlds, false, true, None).unwrap_err();
+    assert_eq!(err, cancel::CANCELLED);
+    let refs = Command::new("git")
+        .arg("for-each-ref")
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(refs.status.success());
+    assert!(String::from_utf8_lossy(&refs.stdout).trim().is_empty());
+    // A cancelled copy stops at its first entry and leaves the destination empty.
+    let src = td.join("cancel_src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("level.dat"), b"level").unwrap();
+    let dst = td.join("cancel_dst");
+    assert_eq!(
+        scanner::copy_world(&src, &dst).unwrap_err(),
+        cancel::CANCELLED
+    );
+    assert!(!dst.join("level.dat").exists());
+    // Clearing the flag lets the same scope continue and complete the backup.
+    flag.store(false, Ordering::Relaxed);
+    assert!(cancel::check().is_ok());
+    let result = svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    assert!(result.changed);
+    drop(_scope);
     remove_tree(&td);
 }

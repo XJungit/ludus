@@ -2,9 +2,13 @@
 
 [中文说明](README.md)
 
-Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.1** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
+Ludus backs up Minecraft Java Edition worlds to a private Git repository and restores any snapshot. Version **0.7.2** is a native Rust + Slint desktop application plus a headless `ludus-cli` executable. GitHub remotes can be created from the app with a saved token; GitLab, Gitea, self-hosted HTTP(S)/SSH remotes, and local bare repositories work too.
 
 ## Highlights
+
+### 0.7.2 (task cancellation)
+- The status bar shows a **Cancel task** button while a background task is running. Queued tasks are removed immediately; the running backup/restore/verify/prune/download task stops at the next safe checkpoint and reports “任务已取消”.
+- Cancellation is cooperative and only occurs before mutating phases: it never interrupts a Git commit/push or the folder move of a restore. Already committed/pushed work is not rolled back; uncommitted working-tree copies are resynced on the next run. Git transfers or fsck calls that are already executing finish before the cancel takes effect.
 
 ### 0.7.1 (update and drag-and-drop polish)
 - Update checks and downloads can authenticate with the saved GitHub token, or with a dedicated token in the `LUDUS_UPDATE_TOKEN` environment variable. This lets the app read releases of the private `XJungit/ludus` repository when the token has access; public release repositories still work anonymously. Failed token access falls back to anonymous requests.
@@ -27,7 +31,7 @@ Ludus backs up Minecraft Java Edition worlds to a private Git repository and res
 
 ## Install and build
 
-- Installer: `dist/installer/Ludus-Setup-0.7.1.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
+- Installer: `dist/installer/Ludus-Setup-0.7.2.exe` (Inno Setup; installs `Ludus.exe` and `ludus-cli.exe`).
 - Portable folder: `dist/Ludus-Rust/Ludus.exe` and `dist/Ludus-Rust/ludus-cli.exe`.
 - Requirements: Windows 10/11 x64 and Git for Windows (`git.exe` on PATH). No Python runtime is needed. Building requires Rust 1.85+ (verified with 1.101.0, MSVC), Inno Setup 6.7+ for the installer.
 
@@ -94,12 +98,12 @@ ludus-cli update-check
 - Uninstalling the installed build asks whether to delete `%LOCALAPPDATA%\Ludus` (default: keep). It never deletes game saves or remote repositories. Portable `LudusData\` is not touched by the uninstaller.
 - Version 0.6.0 migrated `v2:` fingerprints to `v3:`; upgrades preserve configuration, state, and repository layout. Deleted files in a world are removed from the repository mirror on the next backup.
 
-## Security and limitations (0.7.1)
+## Security and limitations (0.7.2)
 
 - Automatic updates rely on HTTPS to github.com plus the release asset SHA-256 digest from the GitHub API. The app and installer are **not Authenticode-signed** and there is no independent signature; Windows may warn about an unknown publisher. Only update from the official `XJungit/ludus` repository.
 - Update checks use the saved GitHub token when available. Because `XJungit/ludus` is private, the token (or `LUDUS_UPDATE_TOKEN`) must be able to read that repository; otherwise the app reports a clear permission error, while public release repositories still work anonymously.
 - Interface text is Simplified Chinese only; there is no English UI switch yet.
-- Drag-and-drop root folders are supported in 0.7.1; task cancellation is still not implemented.
+- Task cancellation is cooperative and takes effect only at safe checkpoints; an in-flight Git transfer, fsck, or directory move waits for the current step to finish and child processes are not force-killed.
 - Minecraft Java Edition worlds are supported (official launcher, PCL2/HMCL version isolation, Prism, MultiMC, Modrinth App, ATLauncher, CurseForge layouts); other games are not yet supported.
 - History cleanup rewrites commits and force-pushes with lease. Keep protected snapshots if you need them, and expect other devices to require re-syncing after a cleanup.
 - Backup stops if Minecraft is running (detected by `javaw.exe` modules), except with explicit `--force` in the CLI or per-world auto-backup lock checks.
@@ -107,8 +111,8 @@ ludus-cli update-check
 
 ## Tests
 
-`cargo test --test rust_core` runs nine serial integration tests using a temporary `LUDUS_HOME` and local bare remotes (no real repository is touched). `cargo test --lib` covers GitHub version comparison and repository-name parsing. The Python 0.3.1 reference implementation and its tests remain in the repository.
+`cargo test --test rust_core` runs ten serial integration tests using a temporary `LUDUS_HOME` and local bare remotes (no real repository is touched). `cargo test --lib` covers GitHub version comparison and repository-name parsing. The Python 0.3.1 reference implementation and its tests remain in the repository.
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0 and 0.7.1).
+See [ARCHITECTURE.md](ARCHITECTURE.md) (Chinese; section 10 summarizes 0.7.0/0.7.1, section 12 summarizes 0.7.2).

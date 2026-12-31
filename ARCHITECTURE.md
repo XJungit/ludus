@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.7.1，Rust + Slint）
+# Ludus 架构说明（v0.7.2，Rust + Slint）
 
-> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，以这三节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）见第 9 节，0.7.0（P1）见第 10 节，0.7.1 补强见第 11 节，0.7.2 任务取消见第 12 节，以这四节为准**（如指纹已升级为 v3、自动备份按逐世界锁判断、清理改为保留策略 + 预览；0.7.0 增加通用 Git 远端、CLI、诊断导出、更新与快照对比等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。三者共用同一数据目录、配置/状态格式与 Git 仓库布局。
 
 ## 1. 分层
 
@@ -127,7 +127,7 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.1（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.7.2（同时包含 `Ludus.exe` 与 `ludus-cli.exe`）。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
 ## 9. 0.6.0（P0）实现摘要
 
@@ -185,4 +185,13 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 - **拖放根目录**：`ui/app.slint` 在窗口根部增加 `DropArea`，`can-drop-files(data-transfer) -> bool` 与 `drop-files(data-transfer)` 由 Rust 实现；`src/ui.rs` 的 `dropped_root_for` 将拖入的 `.minecraft`、游戏根、启动器实例目录（含 `.minecraft`）、`saves` 目录、`profiles`/`instances`/`versions` 目录或单个存档目录映射为实际根目录，并复用 `add_root_to_form` 去重；界面切到设置页并提示点击「保存设置」。
 - **测试**：新增 `ui::tests::dropped_folders_map_to_game_roots`（官方、Prism/.minecraft 实例、Modrinth profiles、普通 saves 布局）与 `github::tests::authenticated_private_asset_download`（`#[ignore]`，需设置 `LUDUS_UPDATE_TOKEN`；本地已用 gh 凭据对 v0.7.0 私有 Release 资产实测下载 6.4 MB 并通过 SHA-256 校验）。`check_for_update_with_token` 已用同一 Token 实测返回“无更新”。
 - **版本与文档**：`Cargo.toml`、`build.rs`、`build-rust.ps1`、`installer/Ludus.iss` 升级到 0.7.1；README / README.en.md 更新自动更新、LUDUS_UPDATE_TOKEN 与拖放根目录说明。
-- **仍未完成**：完整中英双语界面切换、任务取消。
+- **仍未完成**：完整中英双语界面切换。
+
+## 12. 0.7.2 任务取消摘要
+
+- **取消令牌（`src/cancel.rs`）**：`enter(Arc<AtomicBool>)` 为后台 worker 线程安装当前任务的取消标记并返回 RAII guard；`check()` 在标记置位时返回 `CANCELLED = "已取消"`，无标记（CLI/测试/UI 线程）时恒为 Ok。任务结束后 guard 自动清除。
+- **UI（`src/ui.rs`、`ui/app.slint`）**：`Task` 增加 `cancel: Arc<AtomicBool>`；Runtime 保存当前运行任务的 `current_cancel`。状态栏在 `busy` 时显示「取消任务」按钮（`cancel-task` 回调）：点击后清空排队任务，并置位当前任务的取消标记；`handle_done` 清空 `current_cancel`，把 `已取消` 与真正失败区分开（不弹「操作失败」，非静默任务弹「任务已取消」）。错误状态仍正确恢复云端/历史加载标志。
+- **安全检查点**：`scanner::copy_file_preserving_mtime`（每个 64 KB 块，取消时删除临时文件）、`copy_world_recursive` / `prune_extra_files` / `copy_dir_all`（每个条目）；`sync::backup`（开始、fetch 后、逐世界扫描前、保存缓存后、写清单前、冲突副本逐世界）；`restore`（开始、fetch 后、导出前后、校验后移动前）；`verify_backup` 与 `verify_extracted_world`（清单/逐文件哈希前）；`delete_cloud_world`（删除本地仓库副本前）、`list_cloud_entries`、`history`、`prune_inner`（提交树重建前及每轮）、`run_gc` 开始；`github::download_update`（每个读取块，取消时删除 `.part`）。
+- **取消时机约束**：所有检查点都放在会破坏一致性的阶段之前（Git commit/push、restore 移动文件夹、prune 推送等之后不再检查），因此取消不会留下半提交或半恢复。已在执行且无法协作中断的 Git 传输/fsck、目录移动会等当前步骤完成。
+- **测试**：`tests/rust_core.rs` 新增 `cancellation_stops_before_mutation_and_can_be_cleared`：置位取消标记时备份在远端无任何提交、复制在首个条目返回 `已取消`、清除标记后同一作用域备份成功。安装版/调试版界面已实测：大存档备份中点击「取消任务」弹出「任务已取消」，日志记录「已取消：备份全部（2 个存档）」，远端仓库未被修改；随后再次备份成功。
+- **版本与文档**：Cargo.toml、build.rs、build-rust.ps1、installer/Ludus.iss 升级到 0.7.2；README / README.en.md 增加任务取消说明与限制；仍未完成中英双语界面切换。

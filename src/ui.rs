@@ -16,7 +16,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 slint::include_modules!();
@@ -31,6 +33,7 @@ struct Task {
     after: After,
     auto_next: Option<i64>,
     conflict_keys: Vec<String>,
+    cancel: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +112,7 @@ struct Runtime {
     history_key: RefCell<String>,
     auto_generation: Cell<u64>,
     quitting: Cell<bool>,
+    current_cancel: RefCell<Option<Arc<AtomicBool>>>,
     hidden_in_tray: Cell<bool>,
     scan_running: Cell<bool>,
     scan_pending: Cell<bool>,
@@ -328,6 +332,7 @@ fn enqueue_task<F>(
         after,
         auto_next,
         conflict_keys,
+        cancel: Arc::new(AtomicBool::new(false)),
     };
     rt.queue.borrow_mut().push_back(task);
     if !rt.ui.get_busy() {
@@ -343,6 +348,7 @@ fn enqueue_task<F>(
 fn start_next_task(rt: &Rc<Runtime>) {
     let task = rt.queue.borrow_mut().pop_front();
     let Some(task) = task else {
+        *rt.current_cancel.borrow_mut() = None;
         rt.ui.set_busy(false);
         rt.ui.set_running_label("".into());
         update_busy_ui(rt);
@@ -350,10 +356,12 @@ fn start_next_task(rt: &Rc<Runtime>) {
     };
     rt.ui.set_busy(true);
     rt.ui.set_running_label(task.label.clone().into());
+    *rt.current_cancel.borrow_mut() = Some(task.cancel.clone());
     append_log(rt, &format!("开始：{}", task.label));
     update_busy_ui(rt);
     if rt.task_tx.send(task).is_err() {
         append_log(rt, "后台任务线程不可用");
+        *rt.current_cancel.borrow_mut() = None;
         rt.ui.set_busy(false);
         rt.ui.set_running_label("".into());
         update_busy_ui(rt);
@@ -364,10 +372,16 @@ fn handle_done(rt: &Rc<Runtime>, done: DoneMsg) {
     rt.ui.set_busy(false);
     rt.ui.set_running_label("".into());
     let done_label = done.label.clone();
+    *rt.current_cancel.borrow_mut() = None;
     match done.result {
         Ok(outcome) => apply_outcome(rt, outcome, &done_label),
         Err(err) => {
-            append_log(rt, &format!("错误：{err}"));
+            let cancelled = err == crate::cancel::CANCELLED;
+            if cancelled {
+                append_log(rt, &format!("已取消：{done_label}"));
+            } else {
+                append_log(rt, &format!("错误：{err}"));
+            }
             if done_label == "扫描存档" {
                 rt.scan_running.set(false);
                 rt.ui.set_worlds_loading(false);
@@ -385,17 +399,27 @@ fn handle_done(rt: &Rc<Runtime>, done: DoneMsg) {
             match &done.after {
                 After::CloudList => {
                     rt.ui.set_cloud_loading(false);
-                    rt.ui.set_cloud_loaded(false);
-                    rt.ui
-                        .set_cloud_detail_status("读取失败，请点击「刷新云端」重试".into());
-                    rt.ui.set_cloud_detail_status_color(danger_color());
+                    if !cancelled {
+                        rt.ui.set_cloud_loaded(false);
+                        rt.ui
+                            .set_cloud_detail_status("读取失败，请点击「刷新云端」重试".into());
+                        rt.ui.set_cloud_detail_status_color(danger_color());
+                    }
                 }
                 After::History(key) if *rt.history_key.borrow() == *key => {
                     rt.ui.set_history_loading(false);
                 }
                 _ => {}
             }
-            if err.contains("远端仓库已被其他设备更新") && !done.conflict_keys.is_empty()
+            if cancelled {
+                if !done.quiet {
+                    show_info(
+                        rt,
+                        "任务已取消",
+                        "当前任务已在安全点取消。已完成的提交或推送不会被撤回；未提交的临时文件会在下次操作时重新同步。",
+                    );
+                }
+            } else if err.contains("远端仓库已被其他设备更新") && !done.conflict_keys.is_empty()
             {
                 let message = format!("{err}\n\n要把本地存档保存为冲突副本（不影响云端主线）吗？");
                 show_confirm(
@@ -1752,9 +1776,44 @@ fn quit_app(rt: &Rc<Runtime>) {
     let _ = slint::quit_event_loop();
 }
 
+/// Cancel queued work immediately and ask the running task to stop at its next safe point.
+fn cancel_current_task(rt: &Rc<Runtime>) {
+    let queued = rt.queue.borrow().len();
+    if queued > 0 {
+        rt.queue.borrow_mut().clear();
+    }
+    let running = if rt.ui.get_busy() {
+        if let Some(flag) = rt.current_cancel.borrow().as_ref() {
+            flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if running {
+        append_log(
+            rt,
+            &format!("正在取消当前任务…（已清除 {queued} 项排队任务）"),
+        );
+    } else if queued > 0 {
+        append_log(rt, &format!("已清除 {queued} 项排队任务"));
+    }
+    if queued > 0 {
+        update_busy_ui(rt);
+    }
+}
+
 fn wire_callbacks(rt: &Rc<Runtime>) {
     let ui = rt.ui.clone();
 
+    {
+        let rt = rt.clone();
+        ui.on_cancel_task(move || {
+            cancel_current_task(&rt);
+        });
+    }
     {
         let rt = rt.clone();
         ui.on_nav(move |view| match view {
@@ -2785,6 +2844,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 let progress = |m: &str| {
                     post_log(m.to_string());
                 };
+                let _cancel_scope = crate::cancel::enter(task.cancel.clone());
                 let result = (task.run)(&progress);
                 post_done(DoneMsg {
                     label: task.label,
@@ -2815,6 +2875,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         scan_pending: Cell::new(false),
         pending_prune: RefCell::new(None),
         pending_update: RefCell::new(None),
+        current_cancel: RefCell::new(None),
         exit_watch: RefCell::new(HashMap::new()),
         warned_missing: RefCell::new(HashSet::new()),
         watcher: RefCell::new(None),

@@ -557,6 +557,7 @@ fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("创建目录失败 {}：{e}", dst.display()))?;
     let rd = fs::read_dir(src).map_err(|e| format!("读取目录失败 {}：{e}", src.display()))?;
     for entry in rd {
+        crate::cancel::check()?;
         let entry = match entry {
             Ok(e) => e,
             Err(_) => continue,
@@ -630,6 +631,11 @@ fn copy_file_preserving_mtime(
             .map_err(|e| format!("创建副本临时文件失败 {}：{e}", tmp.display()))?;
         let mut buf = [0u8; 64 * 1024];
         loop {
+            if let Err(err) = crate::cancel::check() {
+                drop(out);
+                let _ = fs::remove_file(&tmp);
+                return Err(err);
+            }
             let n = match src_file.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
@@ -705,6 +711,7 @@ fn copy_world_recursive(
     fs::create_dir_all(dst).map_err(|e| format!("创建目录失败 {}：{e}", dst.display()))?;
     let rd = fs::read_dir(src).map_err(|e| format!("读取目录失败 {}：{e}", src.display()))?;
     for entry in rd {
+        crate::cancel::check()?;
         let entry = entry.map_err(|e| format!("读取目录项失败 {}：{e}", src.display()))?;
         let name = entry.file_name();
         let lower = name.to_string_lossy().to_lowercase();
@@ -753,6 +760,7 @@ fn prune_extra_files(dst: &Path, expected: &HashSet<PathBuf>) -> Result<(), Stri
     while let Some(dir) = stack.pop() {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
+            crate::cancel::check()?;
             let path = entry.path();
             let Ok(ft) = entry.file_type() else { continue };
             if ft.is_dir() {

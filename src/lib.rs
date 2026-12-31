@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod cancel;
 pub mod config;
 pub mod dpapi;
 pub mod fs_watch;
