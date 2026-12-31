@@ -2,20 +2,24 @@
 
 Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工具。目前支持 Minecraft Java 世界（包括 PCL2 / HMCL 版本隔离、Prism 实例和官方启动器布局），核心与数据模型面向后续扩展更多游戏存档。
 
-当前版本：**0.5.2**（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时）。0.5.2 修复：小尺寸输入框文字被裁切（自动备份间隔输入框完整显示「120」等值）；侧栏底部「GITHUB 仓库」标签、仓库盒与「隐藏到托盘」按钮紧贴成块并贴底；构建监听 `assets/app.ico`/`app.png` 变更，避免只改图标时 exe 沿用旧图标资源（并配合清理 Windows 图标缓存刷新任务栏图标）。0.5.0 完成七项优化：增量复制/跳过未变化存档、单实例保护、历史快照清理与仓库瘦身、后台扫描、基于内容哈希的指纹、扩展测试与 CI 发布自动化、发布体积调优；0.5.1 重绘应用图标并重做界面：左侧边栏导航、近黑中性色表面、克制的青绿强调、近白主按钮与两栏设置页。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
+当前版本：**0.6.0**（Rust + Slint 原生桌面应用，单 exe、无 Python 运行时）。0.6.0 是 P0「备份可靠性与性能」版本：逐文件 SHA-256 扫描缓存与 v3 指纹（24 小时深度重读兜底）、`session.lock` 探测与退出世界后自动备份（静默 3 秒、最多等 45 秒、失败 1 分钟后重试）、文件监听与定时兜底、复制读回校验与逐文件清单、恢复前校验、备份前预检、GFS/按天/固定/全部保留策略、置顶保护与清理预览、本地空间回收。0.5.x 完成：增量复制/跳过未变化存档、单实例保护、历史清理与仓库瘦身、后台扫描、内容指纹、CI 发布自动化、发布体积调优、新图标与侧边栏界面重设计。Python + Tkinter 的 0.3.1 版本保留在仓库中，作为功能参考与回归基线。
 
 ## 特性
 
 - 自动发现存档：`saves/`、`versions/<版本>/saves/`、`instances/<实例>/.minecraft/saves/`。
 - Git 内容寻址增量备份，每次备份一个 commit；未变化文件不重复上传。
 - **增量复制与跳过未变化存档**：只复制大小或修改时间变化的文件，未变化文件保留原修改时间，并自动清理仓库副本中已被删除的文件；已同步且内容指纹未变的存档直接跳过复制和提交。
-- **内容指纹**：v2 指纹基于排序后的文件相对路径、长度和文件内容（SHA-1），能发现大小与 mtime 未变但内容已变的文件；旧版元数据指纹首次扫描时自动迁移，不会触发多余备份。
+- **内容指纹与扫描缓存（0.6.0）**：v3 指纹基于排序后的相对路径、长度和逐文件 SHA-256；逐文件缓存 `{size, mtime, sha256}` 保存在 `scan_cache.json`，自动检查只对新增/变化文件重算哈希，每 24 小时或手工深度扫描会全量重读兜底，能发现大小与 mtime 未变但内容已变的文件。旧的 v2 指纹会在下一次备份时无损迁移（只补写清单，不产生多余存档提交）。
+- **退出世界后自动备份（0.6.0）**：用 Win32 `LockFileEx` 非破坏性探测 `session.lock` 判断世界是否被占用；锁释放后等待文件静默 3 秒（最多等 45 秒，仍不稳定则 1 分钟后重试）再触发检查。逐世界判断，正在被游戏占用的存档会单独跳过，其余已同步存档仍可备份；文件监听（`notify`）在无事件时跳过定时扫描，10 分钟兜底扫描。
 - 远端冲突保护：其他设备更新过远端时中止备份，或保存冲突副本，绝不静默覆盖。
 - 历史快照与恢复：恢复到同级新目录，或替换现有存档（替换前自动把旧存档备份为 `<名称>_backup_<时间戳>`）。
-- **历史清理 / 仓库瘦身**：设置页显示仓库大小，可按保留最近 N 个快照清理旧历史（重写本地/远端历史并执行 `git gc`），清理前要求本地与远端一致且没有未推送提交。
+- **保留策略与清理预览（0.6.0）**：设置页显示仓库大小，支持「最近 N 个 / 按天 / GFS（日/周/月）/ 全部」四种策略；点击「清理旧历史」会先从远端预览将删除的快照并确认，再重写本地/远端历史并执行 `git gc`，清理前要求本地与远端一致且没有未推送提交。
+- **快照保护与备注（0.6.0）**：历史快照可置顶保护（清理时永不删除）和添加本地备注；保护状态与备注保存在本机 `state.json`，清理重写后自动映射到新的提交。
+- **备份校验（0.6.0）**：复制时流式校验 SHA-256 并在写完后读回比对；每个世界每次备份写入 `.ludus/manifests/<hash>.json` 逐文件清单；恢复前校验解压内容与清单一致；设置页「验证最新备份」执行 `git fsck --full` 并逐文件比对清单。
+- **备份前预检（0.6.0）**：检查世界目录/`level.dat`、不可读文件、仓库是否位于存档目录内、剩余磁盘空间（存档大小 + 2 GB 安全余量）；根目录整体消失（如 U 盘拔出）时只告警一次，不会删除任何云端/本地记录。
 - **云端存档独立列表**：「云端存档」标签页直接读取 GitHub 远端仓库，不依赖本地文件；即使本地存档被删或丢失，也能在列表中看到并一键恢复。本地原目录不存在时直接恢复回原位置；若原目录仍在则另存为 `_restored_时间` 新目录，绝不覆盖现有存档。
 - 删除云端存档：两次确认（先警告，再输入/复制存档名称）；只删除 GitHub 仓库中的云端副本，**本地存档不会被删除**。
-- **自动备份**：在设置页启用并选择 1–1440 分钟的固定间隔；只更新已备份过的存档，新存档需先手动备份一次；检测到 Minecraft 运行或文件无变化时自动跳过；出错只写日志不弹窗打断。进程检测会确认 `javaw.exe` 是否加载了 LWJGL，仅打开 HMCL 启动器不算 Minecraft 运行。
+- **自动备份**：在设置页启用并选择 1–1440 分钟的检查间隔，可选「退出世界后自动备份」；只更新已备份过的存档，新存档需先手动备份一次；无文件变化时不产生提交；出错只写日志不弹窗打断。进程检测会确认 `javaw.exe` 是否加载了 LWJGL，仅打开 HMCL 启动器不算 Minecraft 运行；自动备份按世界锁逐项判断，不再因为检测到某个 Minecraft 进程就整体跳过。
 - **后台扫描**：存档统计、修改时间与指纹计算移出 UI 线程，由后台 worker 执行；刷新时保留旧列表，空列表在首次加载时显示「正在扫描存档...」。
 - **单实例保护**：再次启动 Ludus 会唤醒已有窗口并退出新进程，避免两个实例同时写配置、状态和本地 Git 仓库。
 - **托盘后台**：关闭窗口或点击「隐藏到托盘」后在系统托盘继续运行并执行自动备份；左键恢复，右键菜单可打开主界面、立即检查并备份、退出。
@@ -31,13 +35,13 @@ Ludus 是一个基于 **GitHub 私有仓库** 的 Windows 游戏存档备份工�
 
 ### 运行成品
 
-- 安装包：`dist/installer/Ludus-Setup-0.5.2.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
+- 安装包：`dist/installer/Ludus-Setup-0.6.0.exe`（Inno Setup，向导可选安装目录，自带卸载器）。
 - 默认安装目录：`D:\Software\Ludus`；桌面快捷方式与开始菜单项名为 `Ludus`。
 - 绿色版：`dist/Ludus-Rust/Ludus.exe`。
 - 用户端无需安装 Python 或 Rust 运行时；备份功能需要系统 `git.exe`（Git for Windows）。
-- 程序为单文件 `Ludus.exe`（约 8.6 MB）。
+- 程序为单文件 `Ludus.exe`（0.6.0 约 8.81 MB）。
 
-### 从源码运行 / 重新构建（Rust 0.5.2）
+### 从源码运行 / 重新构建（Rust 0.6.0）
 
 要求：Windows 10/11 x64、Rust 1.85+（本机验证 rustc/cargo 1.101.0，MSVC 工具链）、Git 2.56+。构建安装包另需 Inno Setup 6.7+（本机 `ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6`）。
 
@@ -47,10 +51,10 @@ cargo clippy --all-targets -- -D warnings
 cargo test --test rust_core          # 隔离临时 LUDUS_HOME / 本地 bare remote
 cargo run --release                  # 从源码启动 GUI
 cargo build --release                # 生成 target\release\Ludus.exe
-pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.5.2.exe
+pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\installer\Ludus-Setup-0.6.0.exe
 ```
 
-依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.5.2 版本资源由 `build.rs` 写入；`build.rs` 声明了 `cargo:rerun-if-changed=ui/app.slint`、`assets/app.ico`、`assets/app.png`，任一 UI 或图标变更都会重跑资源嵌入。发布配置使用 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"` 与 strip。
+依赖通过 crates.io 获取（`Cargo.lock` 已提交）；UI 由 `ui/app.slint` 在构建时编译并嵌入可执行文件，图标与 0.6.0 版本资源由 `build.rs` 写入；`build.rs` 声明了 `cargo:rerun-if-changed=ui/app.slint`、`assets/app.ico`、`assets/app.png`，任一 UI 或图标变更都会重跑资源嵌入。发布配置使用 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"` 与 strip。
 
 ### CI 与发布自动化
 
@@ -61,7 +65,7 @@ pwsh .\build-rust.ps1                 # 发布构建 + Inno Setup -> dist\instal
 - `cargo test --test rust_core`
 - 安装 Inno Setup 并执行 `build-rust.ps1`，上传 `dist/installer/Ludus-Setup-*.exe` 为构建产物
 
-推送形如 `v0.5.2` 的 tag 时，还会使用 `GITHUB_TOKEN` 自动创建 GitHub Release 并附上安装包。
+推送形如 `v0.6.0` 的 tag 时，还会使用 `GITHUB_TOKEN` 自动创建 GitHub Release 并附上安装包。
 
 ### Python 0.3.1 基线（保留）
 
@@ -78,16 +82,19 @@ python -m ludus.main list            # 命令行列出存档
 1. 首次启动进入「设置」：填写 GitHub 私有仓库（`owner/repo`）、分支、Fine-grained PAT（仅授予该仓库 Contents 读写），添加游戏根目录；点「测试连接」「保存设置」。
 2. 回到「存档库」：选择本地存档后可立即备份、查看历史/恢复、打开本地目录或删除云端存档。
 3. 「本地存档」支持多选后「备份选中」；「云端存档」显示 GitHub 远端的所有存档，并明确标记本地存在/本地缺失。即使本地存档丢失，也可在「云端存档」中选中后点击「从云端恢复到本地」。
-4. 自动备份：在设置页勾选「启用自动备份」，填写间隔分钟数并保存。启用后每 N 分钟检查一次已同步存档的本地变化，有变化才执行备份；窗口最小化或隐藏到托盘后仍会继续。
+4. 自动备份：在设置页勾选「启用自动备份」，填写间隔分钟数并保存；可同时勾选「退出世界后自动备份」。启用后每 N 分钟检查一次已同步存档的本地变化，有变化才执行备份；正在被游戏占用的世界会被跳过，世界关闭并静默 3 秒后也会自动触发检查。窗口最小化或隐藏到托盘后仍会继续。
 5. 托盘：在设置中可选「关闭窗口时隐藏到托盘」；也可随时点击顶部「隐藏到托盘」。右键托盘图标可「打开主界面 / 立即检查并备份 / 退出 Ludus」。
 6. 若关闭了「关闭窗口时隐藏到托盘」，关闭窗口将直接退出程序；自动备份随之停止。
-7. 清理旧历史：在「设置」页「维护」区域查看仓库大小，设置「保留最近 N 个快照」后点击「清理旧历史」，确认后执行。该操作会**重写 Git 历史并强制推送**，其他设备下次同步可能需要手动处理；建议在本地与远端已完全同步、且没有未推送提交时使用。
+7. 清理旧历史：在「设置」页「仓库维护」区域查看仓库大小，选择保留策略（最近 N / 按天 / GFS / 全部）并填写参数，点击「清理旧历史」先预览将删除的快照，确认后执行。该操作会**重写 Git 历史并强制推送**，其他设备下次同步可能需要手动处理；建议在本地与远端已完全同步、且没有未推送提交时使用。受保护（★）的快照不会被删除。
+8. 校验与回收：设置页「验证最新备份」检查远端最新快照的 Git 完整性和逐文件哈希；「回收本地空间」执行本地 `git gc`（远端 GitHub 的垃圾回收由服务端决定）。
+9. 快照保护与备注：在「历史快照」页选中快照后点击「保护此快照」或「编辑备注」。备注与保护只保存在本机，不会写入 Git 仓库。
 
 ## 数据与迁移
 
-- 数据目录：`%LOCALAPPDATA%\Ludus`（本地 Git 工作库、`config.json`、`state.json`）。
+- 数据目录：`%LOCALAPPDATA%\Ludus`（本地 Git 工作库、`config.json`、`state.json`、`scan_cache.json`、`logs/`）。
 - 0.5.x、0.4.x 与 0.3.1 共用同一数据目录与文件格式：配置键、`state.json`、`manifest.json`、Git 仓库布局（`worlds/<root_slug>/<instance>/<name>`）完全兼容；从旧版本升级不会迁移或丢失数据。
-- 0.5.0 的 `state.json` 指纹从旧版元数据指纹自动迁移为 `v2:` 内容指纹（首次后台扫描/自动检查时），迁移本身不会触发备份。
+- 0.6.0 的 `state.json` 指纹为 `v3:`（逐文件 SHA-256 缓存）；从 0.5.x 的 `v2:` 升级后，首次备份会把旧的已同步存档重新做一次增量比对并补写 `.ludus/manifests/` 校验清单，不改变世界内容；旧版元数据指纹仍会自动迁移，不会触发多余备份。
+- 0.6.0 新增 `scan_cache.json`（逐文件哈希缓存，可安全删除，删除后下次扫描全量重算）与 `logs/ludus.log`（JSONL 滚动日志，不自动上传）。
 - 兼容旧版本：首次运行 Ludus 时，如果新目录不存在而旧目录 `%LOCALAPPDATA%\MCCloudSave` 存在，会自动将旧目录重命名为 `Ludus`（失败则继续使用旧目录），保留原有 Token 与同步状态。
 - 可用环境变量 `LUDUS_HOME` 指定数据目录（测试用）；兼容读取旧变量 `MC_CLOUD_SAVE_HOME` 与 `MC_CLOUD_SAVE_TOKEN`。
 - Token 只存在本机 `config.json` 的 DPAPI 密文中，不会进入 Git 仓库、日志或源码。
@@ -95,18 +102,22 @@ python -m ludus.main list            # 命令行列出存档
 ## 测试
 
 ```powershell
-cargo test --test rust_core            # Rust 0.5.2 核心：兼容性/备份/恢复/冲突/删除云端/DPAPI/自动备份
+cargo test --test rust_core            # Rust 0.6.0 核心：兼容性/备份/恢复/冲突/删除云端/DPAPI/缓存/校验/保留策略
 python tests/e2e.py                    # Python 0.3.1 端到端（隔离临时 HOME 与本地 bare remote）
 python tests/test_queue.py             # 快速连续删除两个云端存档：必须全部完成
 python tests/test_auto_backup.py       # 自动备份变化检测、跳过规则、删除后不回传、托盘恢复
 python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列表看到并恢复（UI + 服务）
 ```
 
-`tests/rust_core.rs` 的 3 个集成测试串行运行，全部使用临时 `LUDUS_HOME` 和本地 bare remote，不读写真实云端仓库：
+`tests/rust_core.rs` 的 7 个集成测试串行运行，全部使用临时 `LUDUS_HOME` 和本地 bare remote，不读写真实云端仓库：
 
 - `compatibility_and_core_flow`：root_slug/DPAPI 兼容、备份与无变化跳过、修改时间/备份时间相关流程、历史恢复、云端缺失恢复、冲突保护与冲突副本、删除云端不动本地、自动备份间隔校验、`close_to_tray`。
 - `content_fingerprint_and_incremental_copy`：v2 内容指纹、同大小同 mtime 内容变更检测、旧指纹迁移、增量复制保留未变文件 mtime、删除文件清理、`session.lock` 排除。
 - `legacy_migration_and_history_prune`：旧元数据指纹迁移不触发候选、5 个提交清理为 2 个、tree 一致、`removed == 3`、state 更新、清理后仍可继续备份。
+- `scan_cache_reuses_hashes_and_deep_check_catches_metadata_preserving_changes`：首次全量读取、后续复用缓存、强制深度重读能发现大小与 mtime 未变的内容变化。
+- `retention_policies_and_protection`：fixed/daily/GFS/all 策略与置顶保护。
+- `generic_remotes_and_auth_scope`：远程 URL 解析、仅 github.com 使用 PAT、Git 错误归类、未加锁 `session.lock` 不误报。
+- `verification_protection_and_policy_prune`：清单入库、verify 校验、保护快照在预览与重写后保留、清理后校验与 GC。
 
 所有测试都设置 `LUDUS_HOME` 指向临时目录，不会读写真实云端仓库。CI 配置见 `.github/workflows/ci.yml`。
 
@@ -124,7 +135,7 @@ python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列
 
 采用 `z` + fat LTO 后：exe 体积较 0.4.2 缩小 28.3%，安装包从 6.48 MB 降到 5.58 MB（-13.9%），启动与内存没有退化。
 
-0.5.1 加入重设计的 Slint 界面与多尺寸新图标后：exe 为 8.59 MB，安装包为 5.71 MB（仍较 0.4.2 小约 27% 与 12%）；0.5.2 为小修补，体积基本不变。
+0.5.1 加入重设计的 Slint 界面与多尺寸新图标后：exe 为 8.59 MB，安装包为 5.71 MB（仍较 0.4.2 小约 27% 与 12%）；0.5.2 为小修补，体积基本不变；0.6.0 加入扫描缓存、校验、文件监听与保留策略后：exe 为 8.81 MB，安装包为 5.76 MB。
 
 ### Python 0.3.1 vs Rust 0.4.0（历史基线）
 
@@ -147,9 +158,11 @@ python tests/test_cloud_restore.py     # 删除本地存档后仍可从云端列
 
 - Git 仓库使用私有仓库；PAT 建议使用 fine-grained token，仅授予目标仓库 Contents 读写权限，并设置过期时间。
 - GitHub 仓库建议保持 <1GB；0.5.0 可在设置页按保留最近 N 个快照清理历史并执行 `git gc`。清理会重写历史并强制推送，请先确认本地与远端已同步、无未推送提交，并注意其他设备后续需要重新同步。
-- 备份时若检测到 Minecraft（加载了 LWJGL 的 `javaw.exe`）仍在运行，手动备份会要求确认，自动备份会直接跳过以避免坏档；仅打开 HMCL 启动器不会阻止备份。
+- 备份时若检测到 Minecraft（加载了 LWJGL 的 `javaw.exe`）仍在运行，手动备份会要求确认；自动备份会按 `session.lock` 逐世界跳过被占用的存档，其余已同步存档仍可备份。仅打开 HMCL 启动器不会阻止备份。
+- 备份前会预检剩余空间（存档大小 + 2 GB）；磁盘不足、文件不可读或仓库位于存档目录内部时会中止并给出原因。
+- 清理策略「按天」会保留最近 N 天内全部快照，更早的每天保留最新一个；「GFS」保留今天全部、最近 N 天每日最新、最近 N 周每周最新、最近 N 月每月最新；置顶快照始终保留。
 - 历史清理不保留旧 commit 的单独对象，清理后的提交历史更短；需要保留完整历史的用户请勿使用该功能或先另建仓库归档。
-- Rust 0.5.x 目前只提供 GUI；命令行操作请使用保留的 Python 0.3.1 版本。
+- Rust 0.6.0 目前只提供 GUI（0.7.0 将加入 `ludus-cli` 与更多接入能力）；当前命令行操作可使用保留的 Python 0.3.1 版本。
 - 目前只支持 Minecraft Java 世界的存档发现与进程检测；其他游戏支持属于后续扩展范围。
 
 ## 架构

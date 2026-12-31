@@ -1,6 +1,12 @@
+use chrono::{Local, TimeZone};
+use ludus::cache::CachedWorld;
 use ludus::config;
 use ludus::dpapi;
+use ludus::git::{explain_git_error, is_github_remote, resolve_remote};
+use ludus::lockprobe;
+use ludus::model::{RetentionMode, RetentionPolicy};
 use ludus::process;
+use ludus::retention::{self, RetentionCommit};
 use ludus::scanner;
 use ludus::service::AppService;
 use std::env;
@@ -445,7 +451,7 @@ fn content_fingerprint_and_incremental_copy() {
     assert_eq!(count, 2);
     assert!(size > 0.0);
     assert!(modified.is_some());
-    assert!(fp1.starts_with("v2:"), "{fp1}");
+    assert!(fp1.starts_with("v3:"), "{fp1}");
     let legacy1 = scanner::legacy_metadata_fingerprint(&src);
 
     scanner::copy_world(&src, &dst).unwrap();
@@ -538,7 +544,7 @@ fn legacy_migration_and_history_prune() {
         .unwrap()
         .fingerprint
         .clone();
-    assert!(fp.starts_with("v2:"), "{fp}");
+    assert!(fp.starts_with("v3:"), "{fp}");
 
     // Simulate a 0.4.x state fingerprint: migration should not flag a backup.
     let mut legacy_state = state.clone();
@@ -556,7 +562,7 @@ fn legacy_migration_and_history_prune() {
         .get(&worlds[0].key)
         .unwrap()
         .fingerprint
-        .starts_with("v2:"));
+        .starts_with("v3:"));
     assert!(svc
         .auto_backup_candidates_from_scans(&scans, &migrated_state)
         .is_empty());
@@ -609,5 +615,246 @@ fn legacy_migration_and_history_prune() {
     let res = svc.backup(&cfg, &cands, false, true, None).unwrap();
     assert!(res.changed);
     assert_eq!(git(&["rev-list", "--count", "HEAD"], &remote).trim(), "3");
+    remove_tree(&td);
+}
+
+#[test]
+fn scan_cache_reuses_hashes_and_deep_check_catches_metadata_preserving_changes() {
+    let td = unique_temp("ludus_rust_cache_");
+    let src = td.join("world");
+    fs::create_dir_all(src.join("region")).unwrap();
+    fs::write(src.join("level.dat"), b"aaaa").unwrap();
+    fs::write(src.join("region").join("r.0.0.mca"), b"region-bytes").unwrap();
+    let mut entry = CachedWorld::default();
+    let first = scanner::scan_world_cached(&src, &mut entry, false);
+    assert!(first.deep, "first scan must read every file");
+    assert!(
+        first.fingerprint.starts_with("v3:"),
+        "{}",
+        first.fingerprint
+    );
+    assert_eq!(first.files.len(), 2);
+    let second = scanner::scan_world_cached(&src, &mut entry, false);
+    assert!(!second.deep, "second scan should reuse cached hashes");
+    assert_eq!(first.fingerprint, second.fingerprint);
+
+    // Content changes that keep both size and mtime are intentionally invisible to the
+    // stat cache; the 24h deep re-read or a forced deep scan must catch them.
+    let level = src.join("level.dat");
+    let mtime = fs::metadata(&level).unwrap().modified().unwrap();
+    fs::write(&level, b"bbbb").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&level)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let cached = scanner::scan_world_cached(&src, &mut entry, false);
+    assert_eq!(cached.fingerprint, first.fingerprint);
+    let deep = scanner::scan_world_cached(&src, &mut entry, true);
+    assert!(deep.deep);
+    assert_ne!(deep.fingerprint, first.fingerprint);
+    let before = first.files.iter().find(|f| f.path == "level.dat").unwrap();
+    let after = deep.files.iter().find(|f| f.path == "level.dat").unwrap();
+    assert_ne!(before.sha256, after.sha256);
+    remove_tree(&td);
+}
+
+fn local_epoch(y: i32, m: u32, d: u32, h: u32) -> i64 {
+    Local
+        .with_ymd_and_hms(y, m, d, h, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp()
+}
+
+fn rcommit(sha: &str, epoch: i64, protected: bool) -> RetentionCommit {
+    RetentionCommit {
+        sha: sha.to_string(),
+        epoch,
+        protected,
+    }
+}
+
+#[test]
+fn retention_policies_and_protection() {
+    let now = local_epoch(2026, 6, 15, 12);
+    let commits = vec![
+        rcommit("c1", local_epoch(2026, 6, 15, 10), false),
+        rcommit("c2", local_epoch(2026, 6, 15, 9), false),
+        rcommit("c3", local_epoch(2026, 6, 14, 10), false),
+        rcommit("c4", local_epoch(2026, 6, 10, 10), false),
+        rcommit("c5", local_epoch(2026, 6, 3, 10), false),
+        rcommit("c6", local_epoch(2026, 5, 20, 10), false),
+        rcommit("c7", local_epoch(2026, 5, 1, 10), false),
+        rcommit("c8", local_epoch(2026, 4, 20, 10), true),
+        rcommit("c9", local_epoch(2026, 4, 19, 10), false),
+    ];
+    let fixed = RetentionPolicy {
+        mode: RetentionMode::Fixed,
+        keep: 2,
+        ..Default::default()
+    };
+    let plan = retention::plan(&commits, &fixed, now);
+    assert_eq!(
+        plan.keep,
+        vec![true, true, false, false, false, false, false, true, false]
+    );
+    assert_eq!(plan.removed.len(), 6);
+    assert_eq!(plan.protected_kept, 1);
+
+    let daily = RetentionPolicy {
+        mode: RetentionMode::Daily,
+        keep: 2,
+        ..Default::default()
+    };
+    let plan = retention::plan(&commits, &daily, now);
+    // Within the last 2 days everything is kept; for older days only the newest per day.
+    assert_eq!(
+        plan.keep,
+        vec![true, true, true, true, true, true, true, true, true]
+    );
+
+    let gfs = RetentionPolicy {
+        mode: RetentionMode::Gfs,
+        keep: 20,
+        daily: 2,
+        weekly: 2,
+        monthly: 2,
+    };
+    let plan = retention::plan(&commits, &gfs, now);
+    // today x2, yesterday (daily), previous ISO week newest (c4), previous month newest (c6),
+    // protected c8; c5/c7/c9 are superseded.
+    assert_eq!(
+        plan.keep,
+        vec![true, true, true, false, true, true, false, true, false]
+    );
+
+    let all = RetentionPolicy {
+        mode: RetentionMode::All,
+        ..Default::default()
+    };
+    let plan = retention::plan(&commits, &all, now);
+    assert!(plan.keep.iter().all(|k| *k));
+    assert_eq!(plan.removed.len(), 0);
+}
+
+#[test]
+fn generic_remotes_and_auth_scope() {
+    assert_eq!(
+        resolve_remote("owner/repo").unwrap(),
+        "https://github.com/owner/repo.git"
+    );
+    for url in [
+        "https://gitlab.com/a/b.git",
+        "http://gitea.local/a/b.git",
+        "ssh://git@example.com/a/b.git",
+        "git@github.com:owner/repo.git",
+        "git@gitlab.com:a/b.git",
+        "file:///tmp/repo.git",
+    ] {
+        assert_eq!(resolve_remote(url).unwrap(), url);
+    }
+    assert!(is_github_remote("https://github.com/a/b.git"));
+    assert!(is_github_remote("git@github.com:a/b.git"));
+    assert!(!is_github_remote("https://gitlab.com/a/b.git"));
+    assert!(!is_github_remote("git@example.com:a/b.git"));
+    assert!(explain_git_error("fatal: Authentication failed for 'https://x'").contains("认证失败"));
+    assert!(explain_git_error("fatal: repository not found").contains("仓库不存在"));
+    assert!(explain_git_error("fatal: unable to access: Could not resolve host").contains("网络"));
+
+    let td = unique_temp("ludus_rust_lock_");
+    let world = td.join("world");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), b"level").unwrap();
+    fs::write(world.join("session.lock"), b"").unwrap();
+    // An unlocked session.lock must not be reported as in use by the probe itself.
+    assert!(!lockprobe::world_in_use(&world));
+    remove_tree(&td);
+}
+
+#[test]
+fn verification_protection_and_policy_prune() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let td = unique_temp("ludus_rust_verify_");
+    let home = td.join("home");
+    let game = td.join("game");
+    let remote = td.join("remote.git");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(game.join("saves")).unwrap();
+    env::set_var("LUDUS_HOME", &home);
+    env::remove_var("LUDUS_TOKEN");
+    env::remove_var("MC_CLOUD_SAVE_TOKEN");
+    make_world(&game, "Alpha", b"alpha-level");
+    let bare = Command::new("git")
+        .args(["init", "--bare", "-b", "main"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(bare.status.success());
+    let svc = AppService;
+    let cfg = svc
+        .save_settings(
+            &remote.to_string_lossy(),
+            "main",
+            &[game.to_string_lossy().to_string()],
+            Some("test-token"),
+        )
+        .unwrap();
+    let worlds = svc.list_worlds(&cfg);
+    assert_eq!(worlds.len(), 1);
+    let world = worlds[0].clone();
+    svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    let tree = git(&["ls-tree", "-r", "--name-only", "HEAD"], &remote);
+    assert!(tree.contains(".ludus/manifests/"), "{tree}");
+    let report = svc.verify_backup(&cfg, Some(&world), None, None).unwrap();
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.manifests_checked, 1);
+    assert!(report.files_checked >= 2, "{report:?}");
+
+    for i in 0..4 {
+        fs::write(
+            world.source.join("region").join("r.0.0.mca"),
+            format!("snapshot-{i}"),
+        )
+        .unwrap();
+        svc.backup(&cfg, &worlds, false, true, None).unwrap();
+    }
+    assert_eq!(git(&["rev-list", "--count", "HEAD"], &remote).trim(), "5");
+    let hist = svc.history(&cfg, &world, 10).unwrap();
+    assert_eq!(hist.len(), 5);
+    let oldest = hist.last().unwrap().clone();
+    svc.set_snapshot_meta(&oldest.sha, "keep this one", true)
+        .unwrap();
+    let policy = RetentionPolicy {
+        mode: RetentionMode::Fixed,
+        keep: 2,
+        ..Default::default()
+    };
+    let preview = svc.preview_prune(&cfg, &policy, None).unwrap();
+    assert!(preview.dry_run);
+    assert_eq!(preview.removed, 2, "{preview:?}");
+    assert_eq!(preview.kept, 3);
+    assert_eq!(git(&["rev-list", "--count", "HEAD"], &remote).trim(), "5");
+
+    let pruned = svc.prune_history_policy(&cfg, &policy, None).unwrap();
+    assert_eq!(pruned.removed, 2);
+    assert_eq!(pruned.kept, 3);
+    assert_eq!(git(&["rev-list", "--count", "HEAD"], &remote).trim(), "3");
+    let hist_after = svc.history(&cfg, &world, 10).unwrap();
+    assert_eq!(hist_after.len(), 3);
+    let protected = hist_after
+        .iter()
+        .find(|s| s.protected)
+        .expect("protected snapshot must survive the rewrite");
+    assert_eq!(protected.note, "keep this one");
+    let report_after = svc.verify_backup(&cfg, None, None, None).unwrap();
+    assert!(report_after.ok(), "{report_after:?}");
+    svc.run_gc(&cfg, None).unwrap();
+    let all = RetentionPolicy {
+        mode: RetentionMode::All,
+        ..Default::default()
+    };
+    assert_eq!(svc.preview_prune(&cfg, &all, None).unwrap().removed, 0);
     remove_tree(&td);
 }

@@ -1,15 +1,21 @@
 use crate::config;
-use crate::model::{AppState, CloudWorldInfo, RestoreResult, Snapshot, WorldInfo};
+use crate::fs_watch::ChangeWatcher;
+use crate::lockprobe;
+use crate::model::{
+    AppState, CloudWorldInfo, RestoreResult, RetentionMode, RetentionPolicy, Snapshot, WorldInfo,
+};
+use crate::scanner;
 use crate::service::{AppService, WorldScan};
+use crate::sync as core_sync;
 use slint::{
     CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 slint::include_modules!();
 
@@ -32,6 +38,7 @@ enum After {
     History(String),
     Restore,
     TestConnection,
+    Silent,
 }
 
 #[derive(Debug)]
@@ -57,6 +64,12 @@ enum Outcome {
         before_bytes: u64,
         after_bytes: u64,
     },
+    PrunePreview {
+        policy: RetentionPolicy,
+        result: core_sync::PruneResult,
+    },
+    Verified(core_sync::VerifyReport),
+    Gc,
 }
 
 struct DoneMsg {
@@ -83,6 +96,21 @@ struct Runtime {
     hidden_in_tray: Cell<bool>,
     scan_running: Cell<bool>,
     scan_pending: Cell<bool>,
+    pending_prune: RefCell<Option<RetentionPolicy>>,
+    exit_watch: RefCell<HashMap<String, ExitWatch>>,
+    warned_missing: RefCell<HashSet<String>>,
+    watcher: RefCell<Option<ChangeWatcher>>,
+    last_auto_scan: Cell<Instant>,
+    force_auto_check: Cell<bool>,
+}
+
+#[derive(Default)]
+struct ExitWatch {
+    was_locked: bool,
+    pending_since: Option<Instant>,
+    last_sig: Option<String>,
+    stable_since: Option<Instant>,
+    retry_after: Option<Instant>,
 }
 
 thread_local! {
@@ -440,20 +468,8 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
         Outcome::History { key, rows } => {
             if *rt.history_key.borrow() == key {
                 rt.ui.set_history_loading(false);
-                let ui_rows: Vec<HistoryRow> = rows
-                    .iter()
-                    .map(|r| HistoryRow {
-                        sha: r.sha.clone().into(),
-                        date: r.date.clone().into(),
-                        message: r.message.clone().into(),
-                    })
-                    .collect();
                 let count = rows.len();
-                *rt.history_data.borrow_mut() = rows;
-                rt.ui
-                    .set_history_rows(ModelRc::from(Rc::new(VecModel::from(ui_rows))));
-                rt.ui.set_selected_history(if count > 0 { 0 } else { -1 });
-                update_history_detail(rt);
+                publish_history(rt, rows, true);
                 if count == 0 {
                     append_log(rt, "暂无云端快照");
                 }
@@ -497,8 +513,23 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
             minutes,
         } => {
             apply_world_scan(rt, &scans, false);
+            let candidate_total = candidates.len();
+            let candidates: Vec<WorldInfo> = candidates
+                .into_iter()
+                .filter(|w| {
+                    let locked = lockprobe::world_in_use(&w.source);
+                    if locked {
+                        append_log(rt, &format!("自动备份暂跳过：{} 正被游戏占用", w.name));
+                    }
+                    !locked
+                })
+                .collect();
             if candidates.is_empty() {
-                append_log(rt, "自动备份：检查完成，已同步的存档没有文件变化");
+                if candidate_total > 0 {
+                    append_log(rt, "自动备份：有变化的存档仍被游戏占用，等待下次检查");
+                } else {
+                    append_log(rt, "自动备份：检查完成，已同步的存档没有文件变化");
+                }
                 if enabled {
                     let secs = (minutes.clamp(1, 1440) as u64) * 60;
                     schedule_auto_after(rt, Duration::from_secs(secs));
@@ -534,7 +565,8 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
                     keys,
                     move |log| {
                         let svc = AppService;
-                        let res = svc.backup(&cfg, &worlds2, false, false, Some(log))?;
+                        // Per-world session.lock checks already excluded worlds in use.
+                        let res = svc.backup(&cfg, &worlds2, false, true, Some(log))?;
                         if res.conflict_copy {
                             log("已保存冲突副本，未覆盖云端主线。");
                         }
@@ -563,18 +595,112 @@ fn apply_outcome(rt: &Rc<Runtime>, outcome: Outcome, done_label: &str) {
             update_statusbar(rt);
             let message = if removed == 0 {
                 format!(
-                    "当前仓库快照数量不超过 {kept} 个，无需清理。\n仓库大小：{}",
+                    "没有需要清理的快照（保留 {kept} 个）。\n仓库大小：{}",
                     format_size(after_bytes)
                 )
             } else {
                 format!(
-                    "已移除 {removed} 个旧快照，保留最近 {kept} 个。\n仓库大小：{} → {}",
+                    "已移除 {removed} 个旧快照，保留 {kept} 个。\n仓库大小：{} → {}",
                     format_size(before_bytes),
                     format_size(after_bytes)
                 )
             };
             append_log(rt, &format!("历史清理完成：{message}"));
             show_info(rt, "历史清理完成", &message);
+        }
+        Outcome::PrunePreview { policy, result } => {
+            if result.removed == 0 {
+                *rt.pending_prune.borrow_mut() = None;
+                show_info(
+                    rt,
+                    "无需清理",
+                    &format!(
+                        "按当前保留策略（{}），没有需要删除的快照（保留 {} 个）。",
+                        policy.mode.label(),
+                        result.kept
+                    ),
+                );
+            } else {
+                *rt.pending_prune.borrow_mut() = Some(policy.clone());
+                let mut removed_lines = String::new();
+                for snap in result.removed_snapshots.iter().take(5) {
+                    removed_lines.push_str(&format!(
+                        "  {}  {}\n",
+                        snap.date,
+                        short_commit_message(&snap.message)
+                    ));
+                }
+                let more = if result.removed > 5 { "  …\n" } else { "" };
+                let message = format!(
+                    "保留策略：{}\n将删除 {} 个快照，保留 {} 个（其中置顶保护 {} 个，永不删除）。\n\n将删除：\n{}{}\n清理会重写本地与远端 Git 历史并强制推送（force-with-lease）；其他设备下次同步可能提示冲突。本地游戏存档不会受影响。\n\n确定清理吗？",
+                    policy.mode.label(),
+                    result.removed,
+                    result.kept,
+                    result.protected_kept,
+                    removed_lines,
+                    more,
+                );
+                show_confirm(
+                    rt,
+                    "预览：清理旧历史",
+                    &message,
+                    "清理并推送",
+                    "prune_history",
+                    "",
+                );
+            }
+        }
+        Outcome::Verified(report) => {
+            let mut message = format!(
+                "快照：{}\nGit 完整性（fsck）：{}\n校验清单：{} 个世界，{} 个文件\n",
+                short_sha(&report.commit),
+                if report.fsck_ok { "通过" } else { "失败" },
+                report.manifests_checked,
+                report.files_checked
+            );
+            if report.legacy_snapshots > 0 {
+                message.push_str("该快照早于校验清单功能，仅完成了 Git 完整性检查。\n");
+            }
+            if report.ok() {
+                message.push_str("\n备份内容与校验清单一致。");
+            } else {
+                message.push_str("\n发现问题：\n");
+                for item in report.mismatches.iter().take(8) {
+                    message.push_str(&format!("• {item}\n"));
+                }
+                if report.mismatches.len() > 8 {
+                    message.push_str(&format!("… 另有 {} 项\n", report.mismatches.len() - 8));
+                }
+            }
+            append_log(
+                rt,
+                &format!(
+                    "备份验证：{}",
+                    if report.ok() {
+                        "通过"
+                    } else {
+                        "发现问题"
+                    }
+                ),
+            );
+            show_info(
+                rt,
+                if report.ok() {
+                    "验证通过"
+                } else {
+                    "验证发现问题"
+                },
+                &message,
+            );
+        }
+        Outcome::Gc => {
+            load_settings_form(rt);
+            let message = format!(
+                "本地 Git 对象已整理，仓库当前大小：{}",
+                format_size(rt.svc.repo_size())
+            );
+            append_log(rt, &message);
+            show_info(rt, "空间回收完成", &message);
         }
     }
 }
@@ -588,6 +714,26 @@ fn world_icon(rt: &Runtime, world: &WorldInfo) -> slint::Image {
         }
     }
     rt.ui.get_default_world_icon()
+}
+
+/// Warn once per session when a configured root disappears (e.g. a removed USB drive),
+/// without dereferencing or pruning any cloud/state entries.
+fn warn_missing_roots(rt: &Runtime) {
+    let cfg = rt.svc.get_config();
+    for root in &cfg.roots {
+        let root = root.trim();
+        if root.is_empty() {
+            continue;
+        }
+        if Path::new(root).is_dir() {
+            rt.warned_missing.borrow_mut().remove(root);
+        } else if rt.warned_missing.borrow_mut().insert(root.to_string()) {
+            append_log(
+                rt,
+                &format!("警告：游戏根目录不可用：{root}。若为移动磁盘请重新连接；云端记录不会因此被删除。"),
+            );
+        }
+    }
 }
 
 fn world_rows_from_scans(rt: &Runtime, scans: &[WorldScan], state: &AppState) -> Vec<WorldRow> {
@@ -640,6 +786,7 @@ fn world_rows_from_scans(rt: &Runtime, scans: &[WorldScan], state: &AppState) ->
 }
 
 fn apply_world_scan(rt: &Rc<Runtime>, scans: &[WorldScan], log_done: bool) {
+    warn_missing_roots(rt);
     let state = rt.svc.get_state();
     let rows = world_rows_from_scans(rt, scans, &state);
     let worlds: Vec<WorldInfo> = scans.iter().map(|scan| scan.world.clone()).collect();
@@ -861,6 +1008,43 @@ fn update_cloud_detail(rt: &Runtime) {
     }
 }
 
+fn short_commit_message(message: &str) -> String {
+    let cleaned = message.lines().next().unwrap_or(message).trim();
+    if cleaned.chars().count() > 42 {
+        let mut short: String = cleaned.chars().take(42).collect();
+        short.push('…');
+        short
+    } else {
+        cleaned.to_string()
+    }
+}
+
+fn history_ui_rows(rows: &[Snapshot]) -> Vec<HistoryRow> {
+    rows.iter()
+        .map(|r| HistoryRow {
+            sha: r.sha.clone().into(),
+            date: r.date.clone().into(),
+            message: r.message.clone().into(),
+            note: r.note.clone().into(),
+            protected: r.protected,
+        })
+        .collect()
+}
+
+/// Re-render the snapshot list, preserving the selection unless asked to reset it.
+fn publish_history(rt: &Runtime, rows: Vec<Snapshot>, reset_selection: bool) {
+    let ui_rows = history_ui_rows(&rows);
+    let count = rows.len();
+    *rt.history_data.borrow_mut() = rows;
+    rt.ui
+        .set_history_rows(ModelRc::from(Rc::new(VecModel::from(ui_rows))));
+    let current = rt.ui.get_selected_history();
+    if reset_selection || current < 0 || current as usize >= count {
+        rt.ui.set_selected_history(if count > 0 { 0 } else { -1 });
+    }
+    update_history_detail(rt);
+}
+
 fn update_history_detail(rt: &Runtime) {
     let idx = rt.ui.get_selected_history();
     let rows = rt.history_data.borrow();
@@ -871,13 +1055,38 @@ fn update_history_detail(rt: &Runtime) {
     };
     match row {
         Some(r) => {
-            let meta = format!("快照：{}\n日期：{}\n说明：{}", r.sha, r.date, r.message);
+            let note = if r.note.trim().is_empty() {
+                "（无）"
+            } else {
+                r.note.trim()
+            };
+            let meta = format!(
+                "快照：{}\n日期：{}\n说明：{}\n保护：{}\n备注：{}",
+                r.sha,
+                r.date,
+                r.message,
+                if r.protected {
+                    "已保护（清理时永不删除）"
+                } else {
+                    "未保护"
+                },
+                note
+            );
             rt.ui.set_history_detail_meta(meta.into());
             rt.ui
                 .set_history_detail_status("将使用该快照恢复；替换前会自动备份当前存档。".into());
             rt.ui.set_history_restore_enabled(true);
+            rt.ui.set_history_protect_label(
+                if r.protected {
+                    "取消保护"
+                } else {
+                    "保护此快照"
+                }
+                .into(),
+            );
         }
         None => {
+            rt.ui.set_history_protect_label("保护此快照".into());
             rt.ui.set_history_detail_meta("选择一条快照".into());
             rt.ui
                 .set_history_detail_status("从左侧选择存档，再在中间选择快照".into());
@@ -1110,6 +1319,13 @@ fn schedule_auto_after(rt: &Rc<Runtime>, duration: Duration) {
     });
 }
 
+fn init_watcher(rt: &Runtime) {
+    let cfg = rt.svc.get_config();
+    let roots = rt.svc.effective_roots(&cfg);
+    let watcher = ChangeWatcher::new(&roots);
+    *rt.watcher.borrow_mut() = watcher;
+}
+
 fn schedule_auto_from_config(rt: &Rc<Runtime>) {
     let cfg = rt.svc.get_config();
     if cfg.auto_backup.enabled {
@@ -1144,22 +1360,22 @@ fn run_auto_tick(rt: &Rc<Runtime>, manual: bool) {
         }
         return;
     }
-    let pids = rt.svc.game_running();
-    if !pids.is_empty() {
-        let pid_text = pids
-            .iter()
-            .map(|p| p.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        append_log(
-            rt,
-            &format!("自动备份跳过：检测到 Minecraft 运行中（PID {pid_text}）"),
-        );
+    let force_check = rt.force_auto_check.replace(false);
+    let dirty = rt
+        .watcher
+        .borrow()
+        .as_ref()
+        .map(|w| w.take_dirty())
+        .unwrap_or(true);
+    let fallback_due = rt.last_auto_scan.get().elapsed() >= Duration::from_secs(600);
+    if !manual && !force_check && !dirty && !fallback_due {
+        append_log(rt, "自动备份：文件没有变化，本轮跳过扫描");
         if enabled {
             schedule_auto_after(rt, Duration::from_secs((minutes as u64) * 60));
         }
         return;
     }
+    rt.last_auto_scan.set(Instant::now());
     append_log(rt, "自动备份：正在检查存档变化...");
     let cfg_scan = cfg.clone();
     enqueue_task(
@@ -1188,6 +1404,97 @@ fn run_auto_tick(rt: &Rc<Runtime>, manual: bool) {
     );
 }
 
+/// Poll Minecraft's session.lock once per second. When a world that was locked becomes
+/// unlocked, wait for 3 seconds without file changes (max 45s wait, then retry after 1 min)
+/// before requesting an auto-backup. This mirrors SaveState's quiet-period rule.
+fn supervise_exit_backups(rt: &Rc<Runtime>) {
+    let cfg = rt.svc.get_config();
+    if !cfg.auto_backup.enabled || !cfg.auto_backup.backup_on_exit {
+        rt.exit_watch.borrow_mut().clear();
+        return;
+    }
+    let now = Instant::now();
+    let worlds: Vec<WorldInfo> = rt.worlds_data.borrow().clone();
+    let mut watch = rt.exit_watch.borrow_mut();
+    let mut triggered: Vec<String> = Vec::new();
+    for world in &worlds {
+        let state = watch.entry(world.key.clone()).or_default();
+        if lockprobe::world_in_use(&world.source) {
+            state.was_locked = true;
+            state.pending_since = None;
+            state.last_sig = None;
+            state.stable_since = None;
+            state.retry_after = None;
+            continue;
+        }
+        if state.was_locked {
+            state.was_locked = false;
+            state.pending_since = Some(now);
+            state.last_sig = None;
+            state.stable_since = None;
+        }
+        if let Some(retry) = state.retry_after {
+            if now < retry {
+                continue;
+            }
+            state.retry_after = None;
+            state.pending_since = Some(now);
+            state.last_sig = None;
+            state.stable_since = None;
+        }
+        let Some(pending_since) = state.pending_since else {
+            continue;
+        };
+        if now.duration_since(pending_since) > Duration::from_secs(45) {
+            state.retry_after = Some(now + Duration::from_secs(60));
+            state.pending_since = None;
+            state.last_sig = None;
+            state.stable_since = None;
+            append_log(
+                rt,
+                &format!(
+                    "退出备份延后：{} 在 45 秒内仍有文件变化，1 分钟后重试",
+                    world.name
+                ),
+            );
+            continue;
+        }
+        // The world may have been reopened while we were waiting for it to settle.
+        if lockprobe::world_in_use(&world.source) {
+            state.was_locked = true;
+            state.pending_since = None;
+            continue;
+        }
+        let sig = scanner::world_stat_signature(&world.source);
+        if state.last_sig.as_deref() != Some(sig.as_str()) {
+            state.last_sig = Some(sig);
+            state.stable_since = Some(now);
+        }
+        let stable = state
+            .stable_since
+            .map(|t| now.duration_since(t) >= Duration::from_secs(3))
+            .unwrap_or(false);
+        if stable {
+            state.pending_since = None;
+            state.last_sig = None;
+            state.stable_since = None;
+            triggered.push(world.name.clone());
+        }
+    }
+    drop(watch);
+    if !triggered.is_empty() {
+        rt.force_auto_check.set(true);
+        append_log(
+            rt,
+            &format!(
+                "退出备份：{} 已关闭并静默 3 秒，开始检查变化",
+                triggered.join("、")
+            ),
+        );
+        run_auto_tick(rt, false);
+    }
+}
+
 fn load_settings_form(rt: &Runtime) {
     let cfg = rt.svc.get_config();
     rt.ui.set_set_repo(cfg.repo.clone().into());
@@ -1204,6 +1511,21 @@ fn load_settings_form(rt: &Runtime) {
     rt.ui.set_set_auto_enabled(cfg.auto_backup.enabled);
     rt.ui
         .set_set_auto_interval(cfg.auto_backup.interval_minutes.to_string().into());
+    rt.ui.set_set_auto_exit(cfg.auto_backup.backup_on_exit);
+    rt.ui.set_set_retention_mode(match cfg.retention.mode {
+        RetentionMode::Fixed => 0,
+        RetentionMode::Daily => 1,
+        RetentionMode::Gfs => 2,
+        RetentionMode::All => 3,
+    });
+    rt.ui
+        .set_set_history_keep(cfg.retention.keep.to_string().into());
+    rt.ui
+        .set_set_retention_daily(cfg.retention.daily.to_string().into());
+    rt.ui
+        .set_set_retention_weekly(cfg.retention.weekly.to_string().into());
+    rt.ui
+        .set_set_retention_monthly(cfg.retention.monthly.to_string().into());
     rt.ui.set_set_close_to_tray(cfg.close_to_tray);
     let status = format!(
         "Token 状态：{}  ·  使用 Windows DPAPI 加密保存在本机，不会写入 Git 仓库。",
@@ -1514,6 +1836,30 @@ fn wire_callbacks(rt: &Rc<Runtime>) {
     }
     {
         let rt = rt.clone();
+        ui.on_gc_repo(move || {
+            request_gc_local(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_verify_backup(move || {
+            request_verify_backup(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_toggle_history_protect(move || {
+            toggle_history_protect(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
+        ui.on_edit_history_note(move || {
+            edit_history_note(&rt);
+        });
+    }
+    {
+        let rt = rt.clone();
         ui.on_dialog_confirm(move || {
             handle_dialog_confirm(&rt);
         });
@@ -1556,6 +1902,44 @@ fn enqueue_history_restore(rt: &Rc<Runtime>, replace: bool) {
     );
 }
 
+fn parse_policy_field(raw: &str, label: &str, min: usize, max: usize) -> Result<usize, String> {
+    match raw.trim().parse::<usize>() {
+        Ok(value) if value >= min && value <= max => Ok(value),
+        _ => Err(format!("{label}需为 {min}–{max} 之间的整数。")),
+    }
+}
+
+/// Read the retention controls currently shown on the settings page.
+fn retention_policy_from_ui(rt: &Runtime) -> Result<RetentionPolicy, String> {
+    let mode = match rt.ui.get_set_retention_mode() {
+        0 => RetentionMode::Fixed,
+        1 => RetentionMode::Daily,
+        2 => RetentionMode::Gfs,
+        _ => RetentionMode::All,
+    };
+    let keep = if matches!(mode, RetentionMode::Fixed | RetentionMode::Daily) {
+        parse_policy_field(&rt.ui.get_set_history_keep(), "保留数量", 1, 10_000)?
+    } else {
+        20
+    };
+    let (daily, weekly, monthly) = if mode == RetentionMode::Gfs {
+        (
+            parse_policy_field(&rt.ui.get_set_retention_daily(), "GFS 日", 1, 3650)?,
+            parse_policy_field(&rt.ui.get_set_retention_weekly(), "GFS 周", 0, 520)?,
+            parse_policy_field(&rt.ui.get_set_retention_monthly(), "GFS 月", 0, 1200)?,
+        )
+    } else {
+        (7, 4, 12)
+    };
+    Ok(RetentionPolicy {
+        mode,
+        keep,
+        daily,
+        weekly,
+        monthly,
+    })
+}
+
 fn save_settings(rt: &Rc<Runtime>) {
     if rt.ui.get_busy() {
         show_info(rt, "正在执行", "请等待当前任务完成后再保存设置。");
@@ -1566,6 +1950,13 @@ fn save_settings(rt: &Rc<Runtime>) {
         Ok(v) if (1..=1440).contains(&v) => v,
         _ => {
             show_info(rt, "间隔无效", "自动备份间隔请输入 1–1440 之间的整数分钟。");
+            return;
+        }
+    };
+    let policy = match retention_policy_from_ui(rt) {
+        Ok(policy) => policy,
+        Err(err) => {
+            show_info(rt, "保留策略无效", &err);
             return;
         }
     };
@@ -1586,9 +1977,13 @@ fn save_settings(rt: &Rc<Runtime>) {
         .svc
         .save_settings(&repo, &branch, &roots, token_opt)
         .and_then(|_| {
-            rt.svc
-                .set_auto_backup(rt.ui.get_set_auto_enabled(), minutes)
+            rt.svc.set_auto_backup_options(
+                rt.ui.get_set_auto_enabled(),
+                minutes,
+                rt.ui.get_set_auto_exit(),
+            )
         })
+        .and_then(|_| rt.svc.set_retention(&policy))
         .and_then(|_| rt.svc.set_close_to_tray(rt.ui.get_set_close_to_tray()));
     if let Err(err) = result {
         show_info(rt, "保存失败", &err);
@@ -1598,6 +1993,7 @@ fn save_settings(rt: &Rc<Runtime>) {
     refresh_worlds(rt);
     load_settings_form(rt);
     schedule_auto_from_config(rt);
+    init_watcher(rt);
     append_log(rt, "设置已保存");
     show_info(
         rt,
@@ -1649,30 +2045,141 @@ fn request_prune_history(rt: &Rc<Runtime>) {
         show_info(rt, "正在执行", "请等待当前任务完成后再清理历史。");
         return;
     }
-    let raw = rt.ui.get_set_history_keep().trim().to_string();
-    let keep: usize = match raw.parse::<usize>() {
-        Ok(value) if (1..=10_000).contains(&value) => value,
-        _ => {
-            show_info(rt, "保留数量无效", "请输入 1–10000 之间的整数快照数量。");
+    let policy = match retention_policy_from_ui(rt) {
+        Ok(policy) => policy,
+        Err(err) => {
+            show_info(rt, "保留策略无效", &err);
             return;
         }
     };
     let cfg = rt.svc.get_config();
     if cfg.repo.trim().is_empty() {
-        show_info(rt, "未配置仓库", "请先填写并保存 GitHub 私有仓库。");
+        show_info(rt, "未配置仓库", "请先填写并保存 Git 仓库。");
         return;
     }
-    let size_text = format_size(rt.svc.repo_size());
-    let message = format!(
-        "当前本地仓库约 {size_text}。\n\n清理后只保留最近 {keep} 个快照，更早的 Git 历史会从云端和本地移除，并强制推送（force-with-lease）。\n\n其他设备下次同步可能提示冲突，需要重新同步/拉取。本地游戏存档不会受影响。\n\n确定清理旧历史吗？"
-    );
-    show_confirm(
+    *rt.pending_prune.borrow_mut() = None;
+    enqueue_task(
         rt,
-        "清理旧历史快照",
-        &message,
-        "清理并推送",
-        "prune_history",
-        &keep.to_string(),
+        "预览清理历史",
+        true,
+        After::Silent,
+        None,
+        vec![],
+        move |log| {
+            let svc = AppService;
+            let result = svc.preview_prune(&cfg, &policy, Some(log))?;
+            Ok(Outcome::PrunePreview { policy, result })
+        },
+    );
+}
+
+fn edit_history_note(rt: &Rc<Runtime>) {
+    let idx = rt.ui.get_selected_history();
+    let row = if idx >= 0 {
+        rt.history_data.borrow().get(idx as usize).cloned()
+    } else {
+        None
+    };
+    let Some(row) = row else {
+        show_info(rt, "未选择", "请先选择一条快照");
+        return;
+    };
+    rt.ui.set_dialog_title("编辑快照备注".into());
+    rt.ui.set_dialog_message(
+        format!(
+            "快照：{}\n日期：{}\n\n备注只保存在本机（不会写入 Git 仓库），用来标记这次备份的内容。",
+            short_sha(&row.sha),
+            row.date
+        )
+        .into(),
+    );
+    rt.ui.set_dialog_confirm_text("保存备注".into());
+    rt.ui.set_dialog_cancel_text("取消".into());
+    rt.ui.set_dialog_show_cancel(true);
+    rt.ui.set_dialog_show_input(true);
+    rt.ui.set_dialog_input(row.note.into());
+    rt.ui.set_dialog_error("".into());
+    rt.ui.set_dialog_action("snapshot_note".into());
+    rt.ui.set_dialog_payload(row.sha.into());
+    rt.ui.set_dialog_visible(true);
+}
+
+fn toggle_history_protect(rt: &Rc<Runtime>) {
+    let idx = rt.ui.get_selected_history();
+    let row = if idx >= 0 {
+        rt.history_data.borrow().get(idx as usize).cloned()
+    } else {
+        None
+    };
+    let Some(row) = row else {
+        show_info(rt, "未选择", "请先选择一条快照");
+        return;
+    };
+    let protected = !row.protected;
+    if let Err(err) = rt.svc.set_snapshot_meta(&row.sha, &row.note, protected) {
+        show_info(rt, "保存失败", &err);
+        return;
+    }
+    let mut rows = rt.history_data.borrow().clone();
+    if let Some(item) = rows.iter_mut().find(|item| item.sha == row.sha) {
+        item.protected = protected;
+    }
+    publish_history(rt, rows, false);
+    let message = if protected {
+        format!("已保护快照 {}：清理时将永不删除", short_sha(&row.sha))
+    } else {
+        format!("已取消保护快照 {}", short_sha(&row.sha))
+    };
+    append_log(rt, &message);
+}
+
+fn request_verify_backup(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再验证备份。");
+        return;
+    }
+    let cfg = rt.svc.get_config();
+    if cfg.repo.trim().is_empty() {
+        show_info(rt, "未配置仓库", "请先填写并保存 Git 仓库。");
+        return;
+    }
+    enqueue_task(
+        rt,
+        "验证最新备份",
+        false,
+        After::Silent,
+        None,
+        vec![],
+        move |log| {
+            let svc = AppService;
+            let report = svc.verify_backup(&cfg, None, None, Some(log))?;
+            Ok(Outcome::Verified(report))
+        },
+    );
+}
+
+fn request_gc_local(rt: &Rc<Runtime>) {
+    if rt.ui.get_busy() {
+        show_info(rt, "正在执行", "请等待当前任务完成后再回收空间。");
+        return;
+    }
+    let cfg = rt.svc.get_config();
+    if cfg.repo.trim().is_empty() {
+        show_info(rt, "未配置仓库", "请先填写并保存 Git 仓库。");
+        return;
+    }
+    enqueue_task(
+        rt,
+        "回收本地空间",
+        true,
+        After::Silent,
+        None,
+        vec![],
+        move |log| {
+            let svc = AppService;
+            svc.run_gc(&cfg, Some(log))?;
+            Ok(Outcome::Gc)
+        },
     );
 }
 
@@ -1686,13 +2193,12 @@ fn handle_dialog_confirm(rt: &Rc<Runtime>) {
     match action.as_str() {
         "prune_history" => {
             hide_dialog(rt);
-            let keep: usize = payload.parse().unwrap_or(0);
-            if keep == 0 || keep > 10_000 {
-                show_info(rt, "保留数量无效", "保留快照数量需在 1–10000 之间。");
+            let Some(policy) = rt.pending_prune.borrow_mut().take() else {
+                show_info(rt, "没有待执行的清理", "请重新点击「清理旧历史」获取预览。");
                 return;
-            }
+            };
             let cfg = rt.svc.get_config();
-            let label = format!("清理历史（保留 {keep} 个快照）");
+            let label = format!("清理历史（{}）", policy.mode.label());
             enqueue_task(
                 rt,
                 &label,
@@ -1703,7 +2209,7 @@ fn handle_dialog_confirm(rt: &Rc<Runtime>) {
                 move |log| {
                     let svc = AppService;
                     let before = svc.repo_size();
-                    let res = svc.prune_history(&cfg, keep, Some(log))?;
+                    let res = svc.prune_history_policy(&cfg, &policy, Some(log))?;
                     let after = svc.repo_size();
                     Ok(Outcome::Prune {
                         removed: res.removed,
@@ -1713,6 +2219,30 @@ fn handle_dialog_confirm(rt: &Rc<Runtime>) {
                     })
                 },
             );
+        }
+        "snapshot_note" => {
+            hide_dialog(rt);
+            let note = rt.ui.get_dialog_input().trim().to_string();
+            let row = rt
+                .history_data
+                .borrow()
+                .iter()
+                .find(|row| row.sha == payload)
+                .cloned();
+            let Some(row) = row else {
+                show_info(rt, "快照不存在", "请刷新历史列表后重试。");
+                return;
+            };
+            if let Err(err) = rt.svc.set_snapshot_meta(&payload, &note, row.protected) {
+                show_info(rt, "保存失败", &err);
+                return;
+            }
+            let mut rows = rt.history_data.borrow().clone();
+            if let Some(item) = rows.iter_mut().find(|item| item.sha == payload) {
+                item.note = note;
+            }
+            publish_history(rt, rows, false);
+            append_log(rt, &format!("快照备注已更新：{}", short_sha(&payload)));
         }
         "restore_cloud" => {
             hide_dialog(rt);
@@ -1862,6 +2392,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         hidden_in_tray: Cell::new(false),
         scan_running: Cell::new(false),
         scan_pending: Cell::new(false),
+        pending_prune: RefCell::new(None),
+        exit_watch: RefCell::new(HashMap::new()),
+        warned_missing: RefCell::new(HashSet::new()),
+        watcher: RefCell::new(None),
+        last_auto_scan: Cell::new(Instant::now()),
+        force_auto_check: Cell::new(false),
     });
     RUNTIME.with(|cell| {
         *cell.borrow_mut() = Some(rt.clone());
@@ -1870,6 +2406,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     wire_callbacks(&rt);
     refresh_worlds(&rt);
     load_settings_form(&rt);
+    init_watcher(&rt);
     update_game_status(&rt);
     schedule_auto_from_config(&rt);
     append_log(&rt, "Ludus Rust 原生版已启动");
@@ -1896,6 +2433,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     game_timer.start(TimerMode::Repeated, Duration::from_secs(8), || {
         with_rt(|rt| update_game_status(rt));
     });
+    // Once per second: watch session.lock releases and apply the quiet-period rule.
+    let exit_timer = Timer::default();
+    exit_timer.start(TimerMode::Repeated, Duration::from_secs(1), || {
+        with_rt(supervise_exit_backups);
+    });
 
     let tray = TrayIcon::new()?;
     {
@@ -1918,5 +2460,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
     });
     let _ = tray.hide();
     drop(game_timer);
+    drop(exit_timer);
     Ok(())
 }

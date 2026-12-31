@@ -1,8 +1,14 @@
+pub mod cache;
 pub mod config;
 pub mod dpapi;
+pub mod fs_watch;
 pub mod git;
+pub mod lockprobe;
+pub mod logging;
 pub mod model;
+pub mod preflight;
 pub mod process;
+pub mod retention;
 pub mod scanner;
 pub mod service;
 pub mod sync;

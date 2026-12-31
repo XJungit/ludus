@@ -1,3 +1,4 @@
+use crate::cache::ScanCache;
 use crate::dpapi;
 use crate::model::{AppState, Config};
 use serde_json::Value;
@@ -26,6 +27,14 @@ pub fn get_home() -> PathBuf {
             return ensure_dir(Path::new(v.trim()));
         }
     }
+    // Portable mode: a `portable.flag` next to the exe keeps all data beside the exe.
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join("portable.flag").is_file() {
+                return ensure_dir(&dir.join("LudusData"));
+            }
+        }
+    }
     let local = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -45,6 +54,32 @@ pub fn state_path() -> PathBuf {
 }
 pub fn repo_path() -> PathBuf {
     get_home().join("repo")
+}
+pub fn cache_path() -> PathBuf {
+    get_home().join("scan_cache.json")
+}
+pub fn logs_dir() -> PathBuf {
+    get_home().join("logs")
+}
+pub fn staging_dir() -> PathBuf {
+    get_home().join("staging")
+}
+pub fn updates_dir() -> PathBuf {
+    get_home().join("updates")
+}
+
+pub fn load_cache() -> ScanCache {
+    let mut cache: ScanCache = read_json(&cache_path()).unwrap_or_default();
+    cache.ensure_version();
+    cache
+}
+
+pub fn save_cache(cache: &ScanCache) -> Result<(), String> {
+    save_json(&cache_path(), cache)
+}
+
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {

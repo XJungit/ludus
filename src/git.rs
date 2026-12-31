@@ -14,16 +14,92 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub fn resolve_remote(repo: &str) -> Result<String, String> {
     let repo = repo.trim();
     if repo.is_empty() {
-        return Err("GitHub 仓库未配置（格式 owner/repo，或本地 bare 仓库路径）".to_string());
+        return Err("Git 仓库未配置（格式 owner/repo，或完整 Git URL / 本地仓库路径）".to_string());
     }
     if repo.starts_with("http://")
         || repo.starts_with("https://")
         || repo.starts_with("file://")
+        || repo.starts_with("ssh://")
+        || repo.starts_with("git://")
+        || repo.starts_with("git@")
+        || is_scp_like(repo)
         || Path::new(repo).is_absolute()
     {
         return Ok(repo.to_string());
     }
     Ok(format!("https://github.com/{repo}.git"))
+}
+
+/// `user@host:path` style SSH remotes.
+fn is_scp_like(repo: &str) -> bool {
+    !repo.contains("://")
+        && !Path::new(repo).is_absolute()
+        && repo.contains('@')
+        && repo.contains(':')
+        && !repo.contains(' ')
+}
+
+/// Only github.com gets the stored PAT. Other hosts must use Git Credential Manager or SSH,
+/// so a GitHub token can never leak to an arbitrary remote.
+pub fn is_github_remote(remote: &str) -> bool {
+    let rest = if let Some(r) = remote.strip_prefix("https://") {
+        r
+    } else if let Some(r) = remote.strip_prefix("http://") {
+        r
+    } else if let Some(r) = remote.strip_prefix("ssh://") {
+        r
+    } else if let Some(r) = remote.strip_prefix("git@") {
+        r
+    } else {
+        return false;
+    };
+    let host = rest
+        .split(['/', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = host.rsplit('@').next().unwrap_or(&host);
+    host == "github.com" || host == "www.github.com"
+}
+
+/// Turn raw git stderr into a short, actionable Chinese message.
+pub fn explain_git_error(stderr: &str) -> String {
+    let lower = stderr.to_lowercase();
+    let hint = if lower.contains("could not resolve host")
+        || lower.contains("failed to connect")
+        || lower.contains("timed out")
+        || lower.contains("network is unreachable")
+        || lower.contains("unable to access")
+        || lower.contains("connection refused")
+    {
+        "网络无法连接远端，请检查网络/代理后重试"
+    } else if lower.contains("authentication failed")
+        || lower.contains("invalid username or password")
+        || lower.contains("terminal prompts disabled")
+        || lower.contains("could not read username")
+        || lower.contains("could not read password")
+        || lower.contains("http basic: access denied")
+        || lower.contains("returned error: 401")
+    {
+        "认证失败：GitHub 请检查访问令牌；其他托管平台请配置 Git 凭据管理器或使用 SSH 密钥"
+    } else if lower.contains("repository not found")
+        || lower.contains("does not appear to be a git repository")
+        || lower.contains("returned error: 404")
+    {
+        "仓库不存在或地址有误（私有仓库还需要相应权限）"
+    } else if lower.contains("permission denied (publickey)")
+        || lower.contains("host key verification failed")
+    {
+        "SSH 认证失败：请确认 SSH 密钥已加入 ssh-agent 并已添加到托管平台"
+    } else if lower.contains("permission to")
+        || lower.contains("403")
+        || lower.contains("write access to repository not granted")
+    {
+        "权限不足：当前凭据没有该仓库的写入权限"
+    } else {
+        return stderr.trim().to_string();
+    };
+    format!("{hint}（{}）", stderr.trim())
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +108,20 @@ pub struct GitBackend {
     pub remote: String,
     pub token: String,
     pub branch: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct TreeEntry {
+    pub path: String,
+    pub blob: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct CommitTime {
+    pub sha: String,
+    pub epoch: i64,
+    pub subject: String,
 }
 
 #[derive(Clone, Debug)]
@@ -68,8 +158,7 @@ impl GitBackend {
         let mut cmd = Command::new("git");
         cmd.current_dir(&self.repo_dir);
         cmd.env("GIT_TERMINAL_PROMPT", "0");
-        cmd.env("GIT_CONFIG_NOSYSTEM", "1");
-        if !self.token.is_empty() {
+        if !self.token.is_empty() && is_github_remote(&self.remote) {
             // Pass the auth header through git environment config so it never appears in argv
             // (visible to other local processes).
             cmd.env("GIT_CONFIG_COUNT", "1");
@@ -107,7 +196,11 @@ impl GitBackend {
                 let cred = self.cred();
                 stderr = stderr.replace(&cred, "<redacted>");
             }
-            return Err(format!("git {} 失败：{}", args.join(" "), stderr));
+            return Err(format!(
+                "git {} 失败：{}",
+                args.join(" "),
+                explain_git_error(&stderr)
+            ));
         }
         Ok(out)
     }
@@ -400,6 +493,84 @@ impl GitBackend {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
+    /// First-parent commits with committer timestamps, newest first.
+    pub fn log_times(&self, rev: &str) -> Result<Vec<CommitTime>, String> {
+        let out = self.run(
+            &[
+                "log".into(),
+                "--first-parent".into(),
+                "--format=%H%x1f%ct%x1f%s".into(),
+                rev.to_string(),
+            ],
+            true,
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut rows = Vec::new();
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split('\u{1f}').collect();
+            if parts.len() == 3 {
+                rows.push(CommitTime {
+                    sha: parts[0].to_string(),
+                    epoch: parts[1].trim().parse::<i64>().unwrap_or(0),
+                    subject: parts[2].to_string(),
+                });
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Full repository integrity check (checks object hashes and connectivity).
+    pub fn fsck(&self) -> Result<(), String> {
+        let out = self.run(
+            &["fsck".into(), "--full".into(), "--no-progress".into()],
+            false,
+        )?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(format!("git fsck 失败：{stderr}"))
+    }
+
+    /// Blob entries below a repository path (sizes come from `ls-tree -l`).
+    pub fn tree_entries(&self, rev: &str, path_prefix: &str) -> Result<Vec<TreeEntry>, String> {
+        let out = self.run(
+            &[
+                "ls-tree".into(),
+                "-r".into(),
+                "-l".into(),
+                "-z".into(),
+                rev.to_string(),
+                "--".into(),
+                path_prefix.to_string(),
+            ],
+            true,
+        )?;
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let prefix = format!("{}/", path_prefix.trim_end_matches('/'));
+        let mut rows = Vec::new();
+        for record in raw.split('\0') {
+            if record.is_empty() {
+                continue;
+            }
+            let (meta, path) = match record.split_once('\t') {
+                Some(pair) => pair,
+                None => continue,
+            };
+            let parts: Vec<&str> = meta.split_whitespace().collect();
+            if parts.len() < 4 || parts[1] != "blob" {
+                continue;
+            }
+            let rel = path.strip_prefix(&prefix).unwrap_or(path).to_string();
+            rows.push(TreeEntry {
+                path: rel,
+                blob: parts[2].to_string(),
+                size: parts[3].parse::<u64>().unwrap_or(0),
+            });
+        }
+        Ok(rows)
+    }
+
     pub fn gc_now(&self) -> Result<(), String> {
         let _ = self.run(
             &[
@@ -437,11 +608,11 @@ impl GitBackend {
         for line in text.lines() {
             let parts: Vec<&str> = line.split('\u{1f}').collect();
             if parts.len() == 3 {
-                rows.push(Snapshot {
-                    sha: parts[0].to_string(),
-                    date: parts[1].to_string(),
-                    message: parts[2].to_string(),
-                });
+                rows.push(Snapshot::new(
+                    parts[0].to_string(),
+                    parts[1].to_string(),
+                    parts[2].to_string(),
+                ));
             }
         }
         Ok(rows)

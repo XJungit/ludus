@@ -60,6 +60,8 @@ export struct HistoryRow {
     sha: string,
     date: string,
     message: string,
+    note: string,
+    protected: bool,
 }
 
 component ActionButton inherits Rectangle {
@@ -281,6 +283,7 @@ export component AppWindow inherits Window {
     // history detail
     in-out property <string> history-detail-meta: "";
     in-out property <string> history-detail-status: "";
+    in-out property <string> history-protect-label: "保护此快照";
 
     // settings form
     in-out property <string> set-repo: "";
@@ -290,6 +293,11 @@ export component AppWindow inherits Window {
     in-out property <[string]> set-roots;
     in-out property <bool> set-auto-enabled: false;
     in-out property <string> set-auto-interval: "15";
+    in-out property <bool> set-auto-exit: true;
+    in-out property <int> set-retention-mode: 0;
+    in-out property <string> set-retention-daily: "7";
+    in-out property <string> set-retention-weekly: "4";
+    in-out property <string> set-retention-monthly: "12";
     in-out property <bool> set-close-to-tray: true;
     in-out property <string> set-token-status: "Token 状态：<none>";
     in-out property <string> repo-size-text: "仓库大小：—";
@@ -325,6 +333,8 @@ export component AppWindow inherits Window {
     callback refresh-history();
     callback restore-history-copy();
     callback restore-history-replace();
+    callback toggle-history-protect();
+    callback edit-history-note();
     callback hide-to-tray();
     callback browse-root();
     callback add-root();
@@ -332,6 +342,8 @@ export component AppWindow inherits Window {
     callback save-settings();
     callback test-connection();
     callback prune-history();
+    callback gc-repo();
+    callback verify-backup();
     callback dialog-confirm();
     callback dialog-cancel();
 
@@ -821,7 +833,7 @@ export component AppWindow inherits Window {
                                             background: idx == root.selected-history ? Theme.card-sel : (hs-ta.has-hover ? Theme.card : transparent);
                                             clip: true;
                                             Text { x: 12px; y: 5px; width: parent.width - 24px; text: row.sha + "   " + row.date; color: idx == root.selected-history ? Theme.accent : Theme.muted; font-family: "Consolas"; font-size: 11px; overflow: elide; }
-                                            Text { x: 12px; y: 23px; width: parent.width - 24px; text: row.message; color: Theme.text; font-size: 12px; overflow: elide; }
+                                            Text { x: 12px; y: 23px; width: parent.width - 24px; text: (row.protected ? "★ " : "") + row.message + (row.note != "" ? "  ·  " + row.note : ""); color: row.protected ? Theme.accent : Theme.text; font-size: 12px; overflow: elide; }
                                             hs-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-history(idx); } }
                                         }
                                     }
@@ -843,6 +855,11 @@ export component AppWindow inherits Window {
                                     Text { text: root.history-detail-meta; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                                     Text { text: root.history-detail-status; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                                     Rectangle { height: 4px; background: transparent; }
+                                    if root.history-restore-enabled : HorizontalLayout {
+                                        height: 30px; spacing: 8px;
+                                        ActionButton { width: 124px; height: 30px; text: root.history-protect-label; clicked => { root.toggle-history-protect(); } }
+                                        ActionButton { width: 100px; height: 30px; text: "编辑备注"; clicked => { root.edit-history-note(); } }
+                                    }
                                     ActionButton { text: "恢复到新目录"; primary: true; enabled: root.history-restore-enabled; clicked => { root.restore-history-copy(); } }
                                     ActionButton { text: "替换现有存档"; enabled: root.history-restore-enabled; clicked => { root.restore-history-replace(); } }
                                     Text { text: "恢复到新目录不会覆盖当前存档；替换现有存档会先把原存档自动备份到同级目录。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
@@ -935,29 +952,50 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     Rectangle { height: 1px; background: Theme.border-soft; }
-                                    Text { text: "自动备份与托盘"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
+                                    Text { text: "自动备份、退出备份与托盘"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
                                     HorizontalLayout {
                                         height: 28px; spacing: 10px; alignment: start;
                                         CheckRow { checked <=> root.set-auto-enabled; text: "启用自动备份"; toggled => { root.set-auto-enabled = !root.set-auto-enabled; } }
                                         Rectangle { width: 6px; background: transparent; }
-                                        Text { text: "每隔"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                        InputBox { width: 64px; box-height: 28px; text <=> root.set-auto-interval; }
-                                        Text { text: "分钟检查一次（1–1440）"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                    }
-                                    Text { text: "仅更新已备份过的存档；检测到 Minecraft 运行或文件无变化时自动跳过。"; color: Theme.sublte; font-size: 11px; }
+                                    Text { text: "每隔"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    InputBox { width: 64px; box-height: 28px; text <=> root.set-auto-interval; }
+                                    Text { text: "分钟检查一次（1–1440）"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                }
+                                    CheckRow { checked <=> root.set-auto-exit; text: "退出世界后自动备份（存档锁释放且静默 3 秒后）"; toggled => { root.set-auto-exit = !root.set-auto-exit; } }
+                                    Text { text: "仅更新已备份过的存档；正在被游戏占用的存档在自动备份时单独跳过；文件无变化时不会产生新快照。"; color: Theme.sublte; font-size: 11px; }
                                     CheckRow { checked <=> root.set-close-to-tray; text: "关闭窗口时隐藏到托盘（后台继续自动备份；右键托盘图标可退出）"; toggled => { root.set-close-to-tray = !root.set-close-to-tray; } }
                                     Rectangle { height: 1px; background: Theme.border-soft; }
                                     Text { text: "仓库维护"; color: Theme.sublte; font-size: 10.5px; font-weight: 600; }
                                     HorizontalLayout {
-                                        height: 32px; spacing: 8px; alignment: start;
+                                        height: 28px; spacing: 6px; alignment: start;
                                         Text { text: root.repo-size-text; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
-                                        Rectangle { width: 8px; background: transparent; }
-                                        Text { text: "保留最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                        InputBox { width: 64px; box-height: 30px; text <=> root.set-history-keep; }
-                                        Text { text: "个快照"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                                        ActionButton { width: 112px; height: 30px; text: "清理旧历史"; clicked => { root.prune-history(); } }
+                                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                                        ActionButton { width: 66px; height: 28px; text: "最近 N"; primary: root.set-retention-mode == 0; clicked => { root.set-retention-mode = 0; } }
+                                        ActionButton { width: 60px; height: 28px; text: "按天"; primary: root.set-retention-mode == 1; clicked => { root.set-retention-mode = 1; } }
+                                        ActionButton { width: 60px; height: 28px; text: "GFS"; primary: root.set-retention-mode == 2; clicked => { root.set-retention-mode = 2; } }
+                                        ActionButton { width: 60px; height: 28px; text: "全部"; primary: root.set-retention-mode == 3; clicked => { root.set-retention-mode = 3; } }
                                     }
-                                    Text { text: "清理旧历史会重写 Git 历史并强制推送，仅保留最新快照内容；其他设备下次同步可能提示冲突。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        height: 30px; spacing: 8px; alignment: start;
+                                        if root.set-retention-mode == 0 : Text { text: "保留最近"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 0 || root.set-retention-mode == 1 : InputBox { width: 60px; box-height: 28px; text <=> root.set-history-keep; }
+                                        if root.set-retention-mode == 0 : Text { text: "个快照"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 1 : Text { text: "天内全部保留，更早每天保留最新一个"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : Text { text: "日"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : InputBox { width: 48px; box-height: 28px; text <=> root.set-retention-daily; }
+                                        if root.set-retention-mode == 2 : Text { text: "周"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : InputBox { width: 48px; box-height: 28px; text <=> root.set-retention-weekly; }
+                                        if root.set-retention-mode == 2 : Text { text: "月（GFS 日/周/月）"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        if root.set-retention-mode == 2 : InputBox { width: 48px; box-height: 28px; text <=> root.set-retention-monthly; }
+                                        if root.set-retention-mode == 3 : Text { text: "保留全部快照，不自动清理"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    }
+                                    HorizontalLayout {
+                                        height: 30px; spacing: 8px; alignment: start;
+                                        ActionButton { width: 104px; height: 30px; text: "清理旧历史"; clicked => { root.prune-history(); } }
+                                        ActionButton { width: 104px; height: 30px; text: "回收本地空间"; clicked => { root.gc-repo(); } }
+                                        ActionButton { width: 112px; height: 30px; text: "验证最新备份"; clicked => { root.verify-backup(); } }
+                                    }
+                                    Text { text: "清理前先预览将删除的快照；受保护的快照永不删除。清理会重写 Git 历史并强制推送，其他设备下次同步可能提示冲突。"; color: Theme.sublte; font-size: 11px; wrap: word-wrap; }
                                     Rectangle { vertical-stretch: 1; background: transparent; }
                                 }
                             }

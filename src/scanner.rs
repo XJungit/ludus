@@ -1,9 +1,11 @@
+use crate::cache::{CachedFile, CachedWorld};
 use crate::model::{WorldInfo, EXCLUDE_DIRS, EXCLUDE_FILES};
 use sha1::{Digest, Sha1};
-use std::collections::HashSet;
+use sha2::Sha256;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -314,7 +316,7 @@ pub fn world_modified(world_dir: &Path) -> Option<SystemTime> {
     })
 }
 
-fn mtime_ns(md: &fs::Metadata) -> Option<i128> {
+pub(crate) fn mtime_ns(md: &fs::Metadata) -> Option<i128> {
     let modified = md.modified().ok()?;
     match modified.duration_since(UNIX_EPOCH) {
         Ok(d) => Some(d.as_nanos() as i128),
@@ -322,68 +324,167 @@ fn mtime_ns(md: &fs::Metadata) -> Option<i128> {
     }
 }
 
-/// One-pass scan: file count, size (MB), latest modification time and content-based
-/// fingerprint (SHA-1 over sorted relative paths, lengths and file bytes).
-pub fn world_scan(world_dir: &Path) -> (u64, f64, Option<SystemTime>, String) {
-    let files = iter_world_files(world_dir);
-    let mut count: u64 = 0;
-    let mut total: u64 = 0;
+/// Full re-read of every file at least once a day guards against content changes that
+/// preserve both size and modification time.
+const DEEP_RECHECK_SECS: i64 = 24 * 60 * 60;
+
+#[derive(Clone, Debug, Default)]
+pub struct FileHash {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CachedScan {
+    pub count: u64,
+    pub total_bytes: u64,
+    pub size_mb: f64,
+    pub modified: Option<SystemTime>,
+    pub fingerprint: String,
+    pub files: Vec<FileHash>,
+    pub deep: bool,
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hash_file_sha256(path: &Path) -> String {
+    let Ok(mut file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return String::new(),
+        }
+    }
+    hex(&hasher.finalize())
+}
+
+/// v3 fingerprint: SHA-256 over sorted relative paths, byte lengths and per-file
+/// SHA-256 digests. File digests can be reused from the scan cache without re-reading.
+fn fingerprint_v3(files: &BTreeMap<String, CachedFile>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"ludus-world-v3\0");
+    for (rel, entry) in files {
+        hasher.update(b"F\0");
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(entry.size.to_le_bytes());
+        if entry.sha256.is_empty() {
+            hasher.update(b"E");
+        } else {
+            hasher.update(entry.sha256.as_bytes());
+        }
+        hasher.update(b"\0");
+    }
+    format!("v3:{}", hex(&hasher.finalize()))
+}
+
+/// Scan a world reusing cached per-file hashes when size and mtime are unchanged.
+/// A full re-read is forced on the first scan, every 24 hours, or when force_deep is set.
+/// The caller owns the cache entry (keyed by world key) and persists it separately.
+pub fn scan_world_cached(
+    world_dir: &Path,
+    cache: &mut CachedWorld,
+    force_deep: bool,
+) -> CachedScan {
+    let paths = iter_world_files(world_dir);
+    let now = now_unix();
+    let deep = force_deep
+        || cache.last_deep_at == 0
+        || now.saturating_sub(cache.last_deep_at) >= DEEP_RECHECK_SECS;
+    let mut files: BTreeMap<String, CachedFile> = BTreeMap::new();
     let mut newest: Option<SystemTime> = None;
-    let mut hasher = Sha1::new();
-    hasher.update(b"ludus-world-v2\0");
-    for path in files {
+    for path in paths {
         let Ok(md) = fs::metadata(&path) else {
             continue;
         };
-        count += 1;
-        total += md.len();
-        if let Ok(mtime) = md.modified() {
-            if newest.is_none_or(|current| mtime > current) {
-                newest = Some(mtime);
-            }
-        }
         let rel = path
             .strip_prefix(world_dir)
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        hasher.update(b"F\0");
-        hasher.update(rel.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(md.len().to_le_bytes());
-        match fs::File::open(&path) {
-            Ok(mut file) => {
-                let mut buf = [0u8; 64 * 1024];
-                loop {
-                    match file.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => hasher.update(&buf[..n]),
-                        Err(_) => {
-                            hasher.update(b"<read-error>");
-                            break;
-                        }
-                    }
-                }
-            }
-            Err(_) => {
-                hasher.update(b"<open-error>");
+        let mtime = md.modified().ok();
+        if let Some(t) = mtime {
+            if newest.is_none_or(|current| t > current) {
+                newest = Some(t);
             }
         }
-        hasher.update(b"\0");
+        let mtime_ns = mtime_ns(&md).unwrap_or(i128::MIN);
+        let reused = if deep {
+            None
+        } else {
+            cache
+                .files
+                .get(&rel)
+                .filter(|old| {
+                    old.size == md.len() && old.mtime_ns == mtime_ns && !old.sha256.is_empty()
+                })
+                .map(|old| old.sha256.clone())
+        };
+        let sha256 = match reused {
+            Some(hash) => hash,
+            None => hash_file_sha256(&path),
+        };
+        files.insert(
+            rel,
+            CachedFile {
+                size: md.len(),
+                mtime_ns,
+                sha256,
+            },
+        );
     }
+    let count = files.len() as u64;
+    let total: u64 = files.values().map(|f| f.size).sum();
     let newest = newest.or_else(|| {
         fs::metadata(world_dir)
             .ok()
             .and_then(|md| md.modified().ok())
     });
-    let digest = hasher.finalize();
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    (
+    let fingerprint = fingerprint_v3(&files);
+    let file_hashes: Vec<FileHash> = files
+        .iter()
+        .map(|(rel, f)| FileHash {
+            path: rel.clone(),
+            size: f.size,
+            sha256: f.sha256.clone(),
+        })
+        .collect();
+    cache.files = files;
+    cache.fingerprint = fingerprint.clone();
+    if deep {
+        cache.last_deep_at = now;
+    }
+    CachedScan {
         count,
-        total as f64 / (1024.0 * 1024.0),
-        newest,
-        format!("v2:{hex}"),
-    )
+        total_bytes: total,
+        size_mb: total as f64 / (1024.0 * 1024.0),
+        modified: newest,
+        fingerprint,
+        files: file_hashes,
+        deep,
+    }
+}
+
+/// One-pass uncached scan: file count, size (MB), latest modification time and fingerprint.
+pub fn world_scan(world_dir: &Path) -> (u64, f64, Option<SystemTime>, String) {
+    let mut cache = CachedWorld::default();
+    let scan = scan_world_cached(world_dir, &mut cache, true);
+    (scan.count, scan.size_mb, scan.modified, scan.fingerprint)
 }
 
 /// Content-based fingerprint; always catches byte changes even when size/mtime are unchanged.
@@ -493,14 +594,68 @@ fn copy_file_preserving_mtime(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
     let tmp = parent.join(format!(".{file_name}.ludus-copy-{}", std::process::id()));
-    if let Err(err) = fs::copy(src, &tmp) {
+    let src_meta =
+        fs::metadata(src).map_err(|e| format!("读取源文件信息失败 {}：{e}", src.display()))?;
+    let mut src_file =
+        fs::File::open(src).map_err(|e| format!("打开源文件失败 {}：{e}", src.display()))?;
+    let mut hasher = Sha256::new();
+    let mut written: u64 = 0;
+    {
+        let mut out = fs::File::create(&tmp)
+            .map_err(|e| format!("创建副本临时文件失败 {}：{e}", tmp.display()))?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = match src_file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) => {
+                    drop(out);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(format!("读取源文件失败 {}：{err}", src.display()));
+                }
+            };
+            hasher.update(&buf[..n]);
+            written += n as u64;
+            if let Err(err) = out.write_all(&buf[..n]) {
+                drop(out);
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("写入副本失败 {}：{err}", dest.display()));
+            }
+        }
+        if let Err(err) = out.flush() {
+            drop(out);
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("写入副本失败 {}：{err}", dest.display()));
+        }
+    }
+    let expected_hash = hex(&hasher.finalize());
+    if written != src_meta.len() {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("复制文件失败 {}：{err}", src.display()));
+        return Err(format!(
+            "复制校验失败：{} 的大小在复制过程中发生变化（{} -> {} 字节）",
+            src.display(),
+            src_meta.len(),
+            written
+        ));
     }
     if let Some(mtime) = modified {
         if let Ok(file) = fs::OpenOptions::new().write(true).open(&tmp) {
             let _ = file.set_modified(mtime);
         }
+    }
+    // Read the staged copy back and compare its SHA-256 with the source bytes.
+    let readback = fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+    if readback != src_meta.len() {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("复制校验失败：{} 的目标大小不一致", src.display()));
+    }
+    let readback_hash = hash_file_sha256(&tmp);
+    if readback_hash.is_empty() || readback_hash != expected_hash {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "复制校验失败：{} 读回内容与源文件不一致",
+            src.display()
+        ));
     }
     if dest.exists() {
         if let Err(err) = fs::remove_file(dest) {
@@ -525,16 +680,12 @@ fn copy_world_recursive(
     fs::create_dir_all(dst).map_err(|e| format!("创建目录失败 {}：{e}", dst.display()))?;
     let rd = fs::read_dir(src).map_err(|e| format!("读取目录失败 {}：{e}", src.display()))?;
     for entry in rd {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
+        let entry = entry.map_err(|e| format!("读取目录项失败 {}：{e}", src.display()))?;
         let name = entry.file_name();
         let lower = name.to_string_lossy().to_lowercase();
-        let ft = match entry.file_type() {
-            Ok(f) => f,
-            Err(_) => continue,
-        };
+        let ft = entry
+            .file_type()
+            .map_err(|e| format!("读取文件类型失败 {}：{e}", entry.path().display()))?;
         let sp = entry.path();
         let dp = dst.join(&name);
         if ft.is_dir() {
@@ -547,10 +698,9 @@ fn copy_world_recursive(
                 continue;
             }
             expected.insert(dp.clone());
-            let md = match entry.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
+            let md = entry
+                .metadata()
+                .map_err(|e| format!("读取文件信息失败 {}：{e}", sp.display()))?;
             let modified = md.modified().ok();
             let mut need_copy = !dp.is_file();
             if !need_copy {
@@ -624,4 +774,47 @@ pub fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
     copy_dir_all(src, dst)?;
     fs::remove_dir_all(src).map_err(|e| format!("删除源目录失败 {}：{e}", src.display()))?;
     Ok(())
+}
+
+/// Cheap metadata-only signature used by the quiet-period check (no file content is read).
+pub fn world_stat_signature(world_dir: &Path) -> String {
+    let mut hasher = Sha256::new();
+    let mut count: u64 = 0;
+    let mut total: u64 = 0;
+    for path in iter_world_files(world_dir) {
+        let Ok(md) = fs::metadata(&path) else {
+            continue;
+        };
+        count += 1;
+        total += md.len();
+        let rel = path
+            .strip_prefix(world_dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(md.len().to_le_bytes());
+        hasher.update(mtime_ns(&md).unwrap_or(i128::MIN).to_le_bytes());
+    }
+    format!("{count}:{total}:{}", hex(&hasher.finalize()))
+}
+
+/// Files that currently cannot be opened for reading, relative to the world directory.
+pub fn unreadable_world_files(world_dir: &Path) -> Vec<String> {
+    let mut issues = Vec::new();
+    for path in iter_world_files(world_dir) {
+        match fs::File::open(&path) {
+            Ok(_) => {}
+            Err(err) => {
+                let rel = path
+                    .strip_prefix(world_dir)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .to_string();
+                issues.push(format!("{rel}（{err}）"));
+            }
+        }
+    }
+    issues
 }

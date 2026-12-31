@@ -1,6 +1,6 @@
-# Ludus 架构说明（v0.5.x，Rust + Slint）
+# Ludus 架构说明（v0.6.0，Rust + Slint）
 
-> 0.5.x 在 0.4.x Rust + Slint 原生实现基础上完成七项优化；0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
+> 本文第 1–7 节描述 0.5.x 基线与运行机制；**0.6.0（P0）新增与变更见第 9 节，以第 9 节为准**（如指纹已从 v2 升级为 v3、自动备份改为逐世界锁判断、清理改为保留策略 + 预览等）。0.3.1 Python + Tkinter 实现保留在 `ludus/`、`tests/` 与 `build.ps1` 中作为参考基线与回归测试。两者共用同一数据目录、配置/状态格式与 GitHub 仓库布局。
 
 ## 1. 分层
 
@@ -127,5 +127,25 @@ src/main.rs     入口：windows_subsystem、应用互斥量 Local\Ludus.App 单
 ## 8. Python 0.3.1 基线（保留）
 
 - `ludus/ui/app.py`、`ludus/application/*`、`ludus/infrastructure/*` 为旧版实现，仍可运行与构建。
-- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.5.2。
+- `installer/Ludus-Python.iss` 为旧版安装器脚本；`installer/Ludus.iss` 与 `build-rust.ps1` 对应 Rust 0.6.0。
 - 升级到 0.5.x 不需要手动迁移数据；旧指纹会在后台扫描时自动迁移；卸载 0.3.1 不会删除 `%LOCALAPPDATA%\Ludus`。
+## 9. 0.6.0（P0）实现摘要
+
+### 新增模块
+- `src/cache.rs`：`scan_cache.json` 的逐文件缓存结构（相对路径、size、mtime_ns、sha256、每世界 last_deep_at）。
+- `src/retention.rs`：纯函数保留策略规划器（fixed / daily / gfs / all；受保护快照恒保留）。
+- `src/preflight.rs`：备份前只读检查——世界目录与 level.dat、不可读文件、仓库路径不得位于存档内、剩余空间 ≥ 存档大小 + 2 GB。
+- `src/lockprobe.rs`：Win32 `LockFileEx` 非破坏性探测 `session.lock`；共享/锁冲突/拒绝访问视为占用。
+- `src/fs_watch.rs`：`notify` 递归文件监听，只维护脏标记；监听失败或无事件超时自动退回全量 stat 扫描。
+- `src/logging.rs`：JSONL 滚动日志（约 1.5 MB × 4）、稳定事件 id、operation id；`AppService` 长操作经 `run_logged` 同时写 UI 进度与日志。
+
+### 与 0.5.x 的行为差异
+1. **指纹与扫描**：`v3:` = SHA-256(相对路径 + 文件长度 + 逐文件 SHA-256)。`scanner::scan_world_cached` 首次/每 24 小时/强制深度时全量读；其余扫描仅 stat，size+mtime 一致复用 SHA-256。`AppService::scan_worlds` 与备份都使用同一缓存。从 v2 升级后首次备份做一次增量比对并补写清单，不改变世界内容。
+2. **备份**：先做游戏进程检查与 `preflight`；载入缓存扫描，仓库副本存在 + state 为 v3 + 指纹一致 + 清单存在才跳过。复制后再次扫描，指纹变化则中止。复制采用流式 SHA-256 + 读回校验。为变化/缺少清单的世界写 `.ludus/manifests/<hash>.json`（逐文件大小与 SHA-256），与 `manifest.json` 一起提交。
+3. **恢复与校验**：恢复在 `level.dat` 检查后用快照清单校验所有文件 SHA-256；`verify_backup` 执行 `git fsck --full`、比对树中文件集合/大小，并在临时目录逐文件重算哈希。旧快照无清单时仍可恢复，只报告 legacy。`staging/` 中超过 24 小时的 `restore_*`、`verify_*` 自动清理。
+4. **保留与保护**：设置页策略为 fixed / daily / gfs / all；点击清理先异步 `preview_prune` 获取待删快照并弹窗确认，再 `prune_history_policy` 用 `commit-tree` 重建保留历史、`force-with-lease` 推送、`gc`。`state.snapshots` 保存本地备注与置顶保护（`SnapshotMeta`），清理时旧 SHA 到新 SHA 映射保留元数据。`run_gc` 提供独立本地空间回收。
+5. **自动备份与退出**：`notify` 监听脏标记；无事件且距上次扫描不足 10 分钟时跳过定时扫描，否则最多 10 分钟兜底一次。候选按 `session.lock` 逐世界过滤：占用中的世界跳过，其余仍可备份（自动备份以 force 放行，手动备份仍要求确认）。界面每秒轮询 `lockprobe`：曾锁定→解锁后等待元数据静默 3 秒（最长 45 秒，仍变化则 1 分钟后重试），满足后触发一次自动检查。
+6. **状态与配置新增**：`config.json` 的 `auto_backup.backup_on_exit`、`retention{mode, keep, daily, weekly, monthly}`；`state.json` 的 `snapshots{sha: {note, protected}}`；`scan_cache.json` 可删除；`logs/ludus.log` 不上传。
+7. **界面**：设置页增加「退出世界后自动备份」、保留策略切换与清理/本地回收/验证最新备份按钮；历史页增加保护状态、★ 标记、保护/取消保护与备注编辑；根目录丢失时写日志告警一次且不清理任何记录。
+8. **测试**：`tests/rust_core.rs` 7 项（原 3 项适配 v3 + 新增 4 项）：缓存/深度校验、保留策略与保护、远程 URL 与 PAT 范围/锁探测、清单校验与保护快照清理。
+9. **版本与依赖**：`Cargo.toml` 0.6.0；新增 `sha2`、`notify`；`windows-sys` 增加存储文件系统与 IO 特性。
